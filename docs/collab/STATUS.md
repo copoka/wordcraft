@@ -5562,6 +5562,35 @@ branch from `700ce2f8` brings `.github/workflows/*` the fork lacks and needs the
 scope (`merge-upstream` likewise refused); it is `wordcraft:fork-push-workflow-scope` with
 <https://gist.github.com/copoka/dce1eb7e509d4c711123d64b4e6bc4a9> as the patch series.
 
+### 5.63 House-rules sync PR and the pushable fork base (2026-12-07, 19:50Z)
+
+**AGENTS.md sync.** Upstream's shared block was at craft-contrib `5b1a2b19`; the canon
+`standards/app-agents.md` is at `bb36ef2` (sha256 `e2fbfb38…`). Sync PR
+<https://github.com/storytold/wordcraft/pull/10081>: fork branch
+`chore/app-agents-bb36ef2`, head `e28d8417`, one file, 7 lines, `mergeable=true`. Rules that
+changed: 1 (the repository section does not override the shared rules), 2 (rules change
+through a PR under RFC-0000), 4 (link to the release standard), 20 (no script host, encoded
+command or self-elevation), 26 (a licence is added to `standards/licences.md` first), 33
+(checks are named for the change). `## This repository` is unchanged; no local rule removed.
+
+`scripts/craft-rules.sh check wordcraft` gives `agents=ok` against the PR head (source
+`bb36ef2` is merged in craft-contrib `main`, sha256 matches); against `origin/main` it still
+says stale until merge. Docs-only: no code checks ran, no workflow file changed.
+
+**Pushable base.** The fork `main` is `729cd0a5` (2026-11-06). Creating a ref at upstream
+`main` `7e4d40af`, at every first-parent commit after `49171f117`, or at the last AGENTS.md
+commit `a18747a6` is refused: their range brings `.github/workflows/*` blobs the fork lacks
+and the token has no `workflow` scope (`merge-upstream` fails the same way). The newest
+allowed upstream commit is `49171f117` (the RFC-0072 adoption). The PR is based on it with a
+block-only edit, so the three-dot diff is 7 lines and `git merge-tree` with `origin/main` is
+clean (result tree `5e0b3897`). New fork branches use `49171f117` as their base; the fork
+`main` sync stays in `wordcraft:fork-push-workflow-scope`.
+
+**Board.** `feat/collab-adapter` is in the fork and open as
+<https://github.com/storytold/wordcraft/pull/7747> (`0d822cf6`, 11 files, +1 632,
+`mergeable=true`, no conflict with `origin/main`) — §5.62's "not in the fork yet" is
+superseded.
+
 ## 6. Where things live
 
 | Concern | File |

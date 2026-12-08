@@ -5707,6 +5707,37 @@ toggles `clean`/`unstable` (the fork has no required workflow, so this is not a 
 **Next.** Part stories (footnotes, text boxes), comments and tracked changes; then the `crdt.*`
 passthrough once `Texts` exists and the cabinet commit surface (`adapter-increment.md`).
 
+### 5.68 Adapter increment 5: part stories, comments and tracked changes (2026-12-08, 06:05Z)
+
+**Head.** `feat/collab-adapter` `7f01ab876` over `e8e56d4ff`, one commit, seven files
+(`edit.rs`, `ids.rs`, `lib.rs`, `relay.rs`, `session.rs`, `conformance.rs`,
+`adapter-increment.md`), +997/−198 — within the 1 500-line step, pushed so `#7747` takes it. No
+`.github` change, no pin change, no new dependency.
+
+**What changed.** Ids are keyed by `(StoryRef, path)`; `bind` numbers the body then every part in
+part-id order, so a footnote, text box or comment paragraph is addressed like a body one, and
+`InsertParagraph`/`InsertBlock` carry the story. Comments are operations: `InsertComment` carries
+the id, entry, text story, node ids and anchors; `RemoveComment` carries its anchors, is
+scope-locked against text edits of the paragraph, and its inverse restores markers and story;
+`SetCommentResolved` swaps its own inverse. Anchors live in "the paragraph without this comment's
+own two markers", so insert and remove are inverses after other edits; a comment with replies is
+refused. Tracked changes: `TrackInsert` inserts a run carrying `ins`, `TrackDelete` marks a span
+`del` without removing it, and the revision index is the append order every replica computes alike;
+a tracked deletion's inverse is `SetRevisionMarks` (exact per-run marks), a tracked insertion's is
+`DeleteRange`. Accept/reject stay review commands, next step.
+
+**Gates (local fallback).** Host `agents` still refuses (`build-host-credentials`). Four-core
+fallback: **46 unit + 15 conformance passed**; clippy `-D warnings` rc 0; `fmt --all --check` rc 0;
+`xtask layers` **19 crates, no violations**; `xtask ci`/`wasm` did **not** run (full workspace,
+wasm32). New tests cover the footnote, a part-start paragraph, a comment's create/edit/remove/
+restore and tracked marks; conformance adds the comment across the relay, a footnote typed from
+both sides and tracked insertion/deletion converging.
+
+**PR.** `#7747` head `7f01ab876`, `mergeable=true`, 0 unresolved threads of 21 (`clean`/`unstable`).
+
+**Next.** Accept/reject as an operation and comment replies/thread removal; then `crdt.*` once
+`Texts` exists and the cabinet commit surface (`adapter-increment.md`).
+
 ## 6. Where things live
 
 | Concern | File |

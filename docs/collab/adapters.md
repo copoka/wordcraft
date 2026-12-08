@@ -137,3 +137,34 @@ The panel never could post `wordcraft:commit`, and the two routes it kept apart 
   removed fallback would have announced "Committing…" and posted to the host.
 - **Docs.** `host-bridge.md` §3 and `production.md` §Callback contract say the app posts no
   `<app>:commit` and name the server callback as the one production path.
+
+## The eleventh increment: `crdt.*` crosses the seam, lock-free (2026-12-08)
+
+RFC-0020's first contract surface is now whole on the adapter side: the ordered submission was
+there with its scope locks, and this increment adds the lock-free half without waiting for `Texts`
+and without inventing a payload.
+
+- **The seam.** `Session::submit_crdt(update: Vec<u8>)` and `Session::crdt_updates(since)` carry the
+  shared layer's bytes opaquely — no message kind, envelope or encoding of ours. It is the same
+  shape the shared contract fills: when `Texts` lands, its type supplies the bytes and the merge,
+  and the trait is replaced by delegation in one `impl`. Role and lease gates are the same as
+  `submit`: a viewer is refused `ReadOnly`, a writer without the lease `Lease`.
+- **Its own journal.** A CRDT update moves `crdt_head`, never the edit `head`, takes no scope lock
+  and is never refused `Stale`; the two submission kinds cannot gate each other. `Join` carries
+  `crdt_version` and the whole `crdt_replay`; replaying everything is safe because the merge is
+  idempotent.
+- **Client half.** `DocSession::submit_crdt` delegates and applies nothing (the adapter owns no CRDT
+  state); `DocSession::sync_crdt` returns the join replay plus the journal tail and advances
+  `crdt_version`. `MockRelay` exposes `crdt_head`/`crdt_journal_len`.
+- **Conformance.** A grow-only set stands in for `Texts`: two members are submitted after a
+  paragraph's scope lock (accepted, not `Stale`), one is submitted twice, the journal is applied in
+  order, backwards and twice on separate replicas, and a late joiner's replay and a viewer's refusal
+  are checked. The merged state is the same and the edit journal does not move.
+
+**Where it lives.** Code, tests and the branch-local note are commit `570892983` on
+`copoka/wordcraft feat/collab-adapter-crdt`, stacked on the adapter branch so `#7747`'s head
+`0f7b42395` is unchanged (0 unresolved of 21). Fast-forwarding `feat/collab-adapter` to this commit
+is the one step that puts the increment into the PR. Gates on the local fallback: 52 unit + 22
+conformance passed, clippy `-D warnings` rc 0, `fmt --all --check` rc 0, `xtask layers` 19 crates
+with no violations; `xtask ci`/`wasm` not run. What is deliberately absent is the merge itself:
+applying the journal to the document is `Texts`, not a second CRDT grown to fill the wait.

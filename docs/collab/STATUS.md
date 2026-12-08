@@ -5884,6 +5884,33 @@ and the two-client host run; `crdt.*` after `Texts`; §1 when `craft-libs#3235` 
 **PR.** `#7747` untouched (`0f7b42395`, `mergeable=true`, 0 of 21 unresolved); this increment is
 journal commits on the branch. **Next.** `crdt.*` after `Texts`; §1 at `craft-libs#3235`.
 
+### 5.74 Adapter increment 11: lock-free `crdt.*` across the seam (2026-12-08, 22:30Z)
+
+`feat/collab-adapter-crdt` (from the adapter head `0f7b42395`; `#7747` head unchanged):
+
+- **Seam.** `Session::submit_crdt(update: Vec<u8>)` and `Session::crdt_updates(since)` carry the
+  shared layer's bytes opaquely — no message kind, envelope or encoding of ours. A viewer is refused
+  `ReadOnly`, a writer without the lease `Lease`; there is no base and no scope, so no `Stale`.
+- **Journal.** CRDT updates move `crdt_head`, never the edit `head`, and take no scope lock: a text
+  update cannot gate a structural submission. `Join` carries `crdt_version` plus the whole journal
+  (`crdt_replay`), safe to replay in full because the merge is idempotent.
+- **Client.** `DocSession::submit_crdt` delegates and applies nothing; `DocSession::sync_crdt` hands
+  the join replay plus the tail to the caller and advances `crdt_version`. The adapter still owns no
+  CRDT state — applying the journal is `Texts`.
+- **Test.** Conformance `crdt_updates_pass_through_lock_free_and_merge_in_any_order_or_twice`: a
+  grow-only set is submitted after a paragraph's scope lock, one member twice, then applied in order,
+  backwards and twice on separate replicas; a late joiner's replay and a viewer's refusal are
+  checked. Merged state equal, edit journal unmoved. Lease test also asserts `submit_crdt` refuses.
+- **Gates (local fallback; host `agents` still refuses — `build-host-credentials`).** 52 unit + 22
+  conformance passed; `clippy -D warnings` rc 0 on the adapter crate; `fmt --all --check` rc 0;
+  `xtask layers` 19 crates, no violations. `xtask ci`/`wasm` not run.
+- **Branches.** Code `570892983` on `copoka/wordcraft feat/collab-adapter-crdt`, stacked on
+  `feat/collab-adapter`; `#7747` untouched (`0f7b42395`, `mergeable=true`, 0 of 21 unresolved).
+
+**Next.** Fast-forward `feat/collab-adapter` to `570892983` to put this increment into `#7747`
+(one `git push fork` with the deploy key, no rewrite); §1 delegation when `craft-libs#3235` lands;
+the merge itself (`Texts`) when it exists; the human acceptance run from §5.1.
+
 ## 6. Where things live
 
 | Concern | File |

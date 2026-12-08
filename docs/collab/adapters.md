@@ -98,3 +98,23 @@ host_session.rs`) is unchanged: `craft-web-host` has no lease field, and adding 
 change in `craft-libs#716`/`#2108`, not a local edit — the panel reads the lease from the session
 the bridge opens.
 
+
+## The ninth increment: the live two-client host run (2026-12-08)
+
+The web path was exercised end to end on the current `feature/realtime-collaboration` head: `trunk
+build` → `dist/web`, `wordcraft-collab-server` with HS256 dev tokens, two `?host=parent&webgl`
+iframes under one host page with one `sid` (owner + editor), and a third pane with another `sid`.
+
+- Join and presence reach `synced` in both panes; mutual typing converges; each pane draws the
+  other's caret, name and selection; the foreign `sid` is refused by the lease, the panel says
+  which session holds the document, and the room keeps both writers.
+- The owner's Commit goes through the live room: the server builds the file and answers `committed`
+  (`committed v14 · d5995ff4cc9b` in the run). With a live session the app does not post
+  `wordcraft:commit`; the host-owned commit path is unreachable from the web panel, so the cabinet's
+  production commit remains the server callback (`production.md`). `wordcraft:committed` is the
+  recorded result when a host does drive that path.
+- Two defects the run found are fixed. A room snapshot used `Session::set_document`, minting a new
+  `document_id` that the shell read as a document switch — it closed the session and dropping the
+  live socket panicked; `Session::set_document_from_room` keeps the id, and `Drop for Transport`
+  detaches its callbacks before closing. Remote carets were placed in the canvas's content space and
+  drew above the page; they now take the pages' screen rects.

@@ -5825,6 +5825,37 @@ violations**. `xtask ci`/`wasm` did **not** run (workspace, wasm32, 4 cores).
 **PR.** `#7747` unchanged: `0f7b42395`, `mergeable=true`, 0 of 21 unresolved. **Next.** Trunk build
 and the two-client host run; `crdt.*` after `Texts`; §1 when `craft-libs#3235` lands.
 
+### 5.72 Adapter increment 9: the two-client host run (2026-12-08, 20:40Z)
+
+`feature/realtime-collaboration`: two `?host=parent&webgl&author=` iframes on the `trunk build`
+`dist/web`, `wordcraft-collab-server` on `127.0.0.1:8087` with HS256 dev tokens and the same `sid`
+(owner + editor), driven through Playwright against the real page.
+
+- **Join, edits, carets.** Both panes reach `synced` with both ids; text typed in each converges (30
+  ops, 0 rejects); each pane draws the other's caret, name and selection; a third pane with
+  `sid: session-2` (editor) gets the lease refusal, and the room keeps both writers.
+- **Commit.** The owner's Commit goes through the room (`COLLAB_CABINET_URL` unset): the server builds
+  the file and answers `committed`; both panels show `committed v14 · d5995ff4cc9b` (`commits_total`
+  2). With a live session the app does not post `wordcraft:commit`; the host-owned path is unreachable
+  from the web panel (`Collab::commit` returns first), so the cabinet's production commit remains the
+  server callback (M87). `HostEvent::Committed` is recorded (`host_session.rs` test) and
+  `wordcraft:committed` carries the cabinet's version/etag when a host does drive that path.
+- **Fixed: a room snapshot closed its own session.** `apply_snapshot` used `Session::set_document`,
+  which mints a new `document_id`; the shell read it as "another document became active", dropped the
+  session, and dropping the live socket panicked ("closure invoked recursively or after being
+  dropped"). `set_document_from_room` keeps the id (engine test); `Drop for Transport` detaches and
+  forgets callbacks before closing; the collab-web snapshot test asserts the id and `carries`.
+- **Fixed: carets above the page.** They were placed in the canvas's content space, not screen space
+  (bar y=114 against text y≈310). `caret_shapes`/`caret_at`/`draw_carets` take the pages' screen rects
+  and scale; `remote_carets_are_placed_and_named` asserts a page painted lower moves its caret.
+- **Gates (local fallback; host `agents` refuses — `build-host-credentials`).** Engine 1531 passed, 1
+  failed in untouched proof data (`packs::tests::swiss_german…`, `packs.rs:650`); collab-app 53,
+  collab-web 19; ui-egui 1353 passed, 5 environmental failures (wgpu/fonts), its `collab::tests` 8/8;
+  clippy `-D warnings` rc 0, fmt rc 0, `xtask layers` 26; `xtask ci`/`wasm` not run.
+
+**PR.** `#7747` unchanged: `0f7b42395`, `mergeable=true`, 0 of 21 unresolved. **Next.** `crdt.*` after
+`Texts`; §1 at `craft-libs#3235`; decide whether the host-owned commit path still earns its place.
+
 ## 6. Where things live
 
 | Concern | File |

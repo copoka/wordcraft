@@ -5676,6 +5676,37 @@ clients and checks the numbering tables converge, relay included.
 **Next.** #7747 takes the head; merged cells, merge/split, content-carrying column removal and part
 stories remain (adapter-increment.md §What the next increment owes).
 
+### 5.67 Adapter increment 4: merged cells, merge/split and paragraphs in a cell (2026-12-08, 05:35Z)
+
+**Head.** `feat/collab-adapter` is `e8e56d4ff` over `9a8605332`, one commit, six files
+(`edit.rs`, `ids.rs`, `lib.rs`, `session.rs`, `conformance.rs`, `adapter-increment.md`),
++556/−168 — within the 1 500-line step, and pushed to the fork so `#7747` takes it. No `.github`
+change, no pin change, no new dependency; no merge was needed.
+
+**What changed.** `Edit::RemoveColumn` carries the content it drops: a spanning cell shrinks, a
+full cell loses its text, runs, objects and nested table, a row the removal empties is dropped, and
+the inverse is the new `Edit::ReplaceTable` with the table exactly as it was and the ids its nodes
+had. Merge and split are whole-table replacements the author computes (`DocSession::merge_cells`,
+`split_cell`): the table keeps its id, nodes inside get fresh ids, and the inverse is the exact
+previous table with the previous ids. `InsertColumn` accepts a merged grid (a spanning cell widens,
+a real cell carries two minted ids). `InsertParagraph`/`RemoveParagraph` take any block path, so a
+paragraph can be inserted and removed inside a cell; the last block of a cell is refused
+`LastParagraph`.
+
+**Gates (local fallback).** Host `agents` still refuses (`build-host-credentials`). On the four-core
+fallback: `cargo test -p wordcraft-collab-adapter` **42 unit + 12 conformance passed**; clippy
+`-D warnings` rc 0; `fmt --all --check` rc 0; `xtask layers` **19 crates, no violations**.
+`xtask ci`/`wasm` did **not** run (full workspace, wasm32). New tests: a cell paragraph
+insert/remove with its id, content-carrying column removal restoring what it dropped, a merged cell
+surviving a column removal and restoring, a table replacement restoring old ids; conformance adds a
+merge, a content-carrying column removal and a cell paragraph, each across the relay.
+
+**PR.** `#7747` head `e8e56d4ff`, `mergeable=true`, `mergeable_state=clean`, 0 unresolved threads
+of 21.
+
+**Next.** Part stories (footnotes, text boxes), comments and tracked changes; then the `crdt.*`
+passthrough once `Texts` exists and the cabinet commit surface (`adapter-increment.md`).
+
 ## 6. Where things live
 
 | Concern | File |

@@ -5646,6 +5646,36 @@ layers` **19 crates, no violations**. The build host `agents` still refuses
 (`build-host-credentials`), so `xtask ci`/`wasm` did **not** run and the PR stays ungated there.
 No `.github` change, no pin change, no new dependency.
 
+### 5.66 Adapter increment 3: fragment inverses, lists and scope locks (2026-12-08, 03:40Z)
+
+**Head.** `feat/collab-adapter` is `9a8605332` over `dd9f5f869`, one commit, seven files
+(`edit.rs`, `ids.rs`, `lib.rs`, `relay.rs`, `session.rs`, `conformance.rs`,
+`adapter-increment.md`), +669/−94 — within the 1 500-line step. No `.github` change, no pin change,
+no new dependency; no merge was needed — `dd9f5f869` is both the published fork head and this
+commit's parent, and the checks ran on the commit itself.
+
+**What changed.** A deletion's inverse is a `TextFragment` (stored text, clipped runs and the inline
+objects in the span) applied by `InsertFragment` directly into the paragraph, so formatting and a
+text-box, field or picture anchor come back with the characters and keep their story id; a deleted
+object is no longer refused. `RemoveBlock`'s inverse is `InsertBlock`, carrying the block and every
+node id the session gave it, so a replay mints nothing. Lists: `ApplyList` names the list and
+abstract ids; `DocSession::list_target` reuses a list of the kind or computes the next free ids, a
+taken id of another kind is `Stale`, and `RestoreList` restores numbering and drops a definition it
+created when nothing else references it. Scope locks: `Edit::scopes` names a paragraph or a table
+shape, the relay keeps one last-writer map and refuses an older edit `Stale`; a removed block is
+still `Gone` first so its text reaches `Recovered`.
+
+**Gates (local fallback).** Host `agents` still refuses (`build-host-credentials`). On the four-core
+fallback with the rustup toolchain and the unpacked gcc/ld: `cargo test -p wordcraft-collab-adapter`
+**38 unit + 9 conformance passed**; clippy `-D warnings` rc 0; `fmt --all --check` rc 0; `xtask
+layers` **19 crates, no violations**. `xtask ci`/`wasm` did **not** run (full workspace, wasm32).
+New unit tests cover block paths, a deleted object and its runs returning, list creation and its
+inverse, a taken list id and a redo; the new conformance case applies two list kinds from two
+clients and checks the numbering tables converge, relay included.
+
+**Next.** #7747 takes the head; merged cells, merge/split, content-carrying column removal and part
+stories remain (adapter-increment.md §What the next increment owes).
+
 ## 6. Where things live
 
 | Concern | File |

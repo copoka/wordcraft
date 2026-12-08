@@ -93,5 +93,8 @@ app-side counterpart of `Session::lease()` is implemented in the session types t
 
 Still not here: `DocSession::commit/lease` itself, which lives on the adapter branch and is the
 one-line delegation when `craft-libs#3235` lands and the app adapter is merged; `crdt.*` after
-`Texts`; the trunk build and the two-client host run.
+`Texts`; the trunk build and the two-client host run. The host bridge (`apps/wordcraft-web/src/
+host_session.rs`) is unchanged: `craft-web-host` has no lease field, and adding one is a contract
+change in `craft-libs#716`/`#2108`, not a local edit — the panel reads the lease from the session
+the bridge opens.
 

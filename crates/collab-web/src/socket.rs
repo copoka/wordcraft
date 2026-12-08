@@ -104,7 +104,24 @@ impl Drop for Transport {
         let mut inner = self.inner.borrow_mut();
         inner.live = false;
         if let Some(socket) = inner.socket.take() {
+            // Detach before closing: `close()` queues a `CloseEvent`, and a
+            // handler dropped with the transport would make the browser invoke
+            // freed wasm code ("closure invoked recursively or after being
+            // dropped"). The closures are forgotten, not dropped, for the same
+            // reason.
+            socket.set_onopen(None);
+            socket.set_onmessage(None);
+            socket.set_onclose(None);
             let _ = socket.close();
+        }
+        if let Some(open) = inner.closers.open.take() {
+            open.forget();
+        }
+        if let Some(message) = inner.closers.message.take() {
+            message.forget();
+        }
+        if let Some(close) = inner.closers.close.take() {
+            close.forget();
         }
     }
 }

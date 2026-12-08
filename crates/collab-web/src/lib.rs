@@ -676,7 +676,7 @@ impl Collab {
     /// completed.
     fn apply_snapshot(&mut self, version: Version, document: &[u8], session: &mut Session) -> Result<Version, String> {
         let doc: wordcraft_doc::Document = serde_json::from_slice(document).map_err(|err| format!("bad snapshot: {err}"))?;
-        session.set_document(doc);
+        session.set_document_from_room(doc);
         Ok(version)
     }
 
@@ -1380,7 +1380,6 @@ mod tests {
         use wordcraft_engine::Session;
 
         let opened = HostSession::new("s1", "wss://collab.example/ws", "jwt-1", "editor");
-        let mut collab = test_collab(&opened, "c1");
         let mut session = Session::new(Document::new());
         session.run("text.insert", &json!({"text": "chunked"})).expect("the room's document has text");
         let model = serde_json::to_vec(&session.doc).expect("model");
@@ -1388,6 +1387,8 @@ mod tests {
         assert!(!first.is_empty() && !second.is_empty(), "the test needs two frames");
 
         let mut mine = Session::new(Document::new());
+        let before = mine.document_id();
+        let mut collab = test_collab_for(&opened, "c1", before);
         for (bytes, last) in [(first, false), (second, true)] {
             let frame = ServerMsg::Snapshot { version: 3, bytes: bytes.to_vec(), last };
             let text = serde_json::to_string(&frame).expect("json");
@@ -1396,6 +1397,8 @@ mod tests {
         let text = mine.doc.body.first().and_then(|block| block.as_para()).map(|para| para.text.clone()).unwrap_or_default();
         assert_eq!(text, "chunked", "the whole snapshot opened");
         assert_eq!(*collab.status(), Status::InSync);
+        assert_eq!(mine.document_id(), before, "a room snapshot is not another document");
+        assert!(collab.carries(before), "the session still answers for the document it joined");
     }
 
     /// A reconnect inside the journal window is answered with the operations

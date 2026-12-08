@@ -5,14 +5,13 @@
 //! participants panel and remote carets, and keeps the single-user path intact
 //! when the feature is off.
 
-use egui::{Align2, Color32, FontId, Painter, Pos2, Stroke};
+use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
 
 use wordcraft_doc::{Document, Pos};
 use wordcraft_engine::CommandSpec;
 use wordcraft_layout::DocLayout;
 
 use crate::WordApp;
-use crate::canvas::Geometry;
 
 /// Commands that are local to this window or the cabinet, never sent to a
 /// room, even when the engine marks them as mutating.
@@ -503,19 +502,20 @@ fn caret_marks(collab: &crate::collab_session::Collab) -> Vec<CaretMark> {
 }
 
 /// Place the marks on the pages: a caret's bar, its name's position and its selection's boxes.
+/// `rects` are the pages' screen rectangles, the same ones the page content is painted with.
 /// Pure geometry (no painter), so a test can check where a peer's caret lands and that the own
 /// one is not drawn.
-fn caret_shapes(layout: &DocLayout, geo: &Geometry, doc: &Document, marks: &[CaretMark]) -> Vec<CaretShape> {
+fn caret_shapes(layout: &DocLayout, rects: &[Rect], scale: f32, doc: &Document, marks: &[CaretMark]) -> Vec<CaretShape> {
     let mut shapes = Vec::new();
     for mark in marks {
         let mut selection = Vec::new();
         if let Some((anchor, focus)) = &mark.selection {
             let (a, b) = if anchor <= focus { (anchor, focus) } else { (focus, anchor) };
             for (page, rect) in layout.selection_rects(doc, a, b, 0) {
-                if let Some(screen) = geo.rects.get(page)
+                if let Some(screen) = rects.get(page)
                     && let Some(page_layout) = layout.pages.get(page)
                 {
-                    let scale = crate::canvas::page_screen_scale(*screen, page_layout, geo.scale);
+                    let scale = crate::canvas::page_screen_scale(*screen, page_layout, scale);
                     selection.push(egui::Rect::from_min_size(
                         Pos2::new(screen.min.x + rect.x * scale, screen.min.y + rect.y * scale),
                         egui::vec2(rect.w * scale, rect.h * scale),
@@ -530,7 +530,7 @@ fn caret_shapes(layout: &DocLayout, geo: &Geometry, doc: &Document, marks: &[Car
             }
             continue;
         };
-        let Some((top, bottom)) = caret_at(layout, geo, pos) else { continue };
+        let Some((top, bottom)) = caret_at(layout, rects, scale, pos) else { continue };
         shapes.push(CaretShape {
             client: mark.client.clone(),
             color: mark.color,
@@ -542,10 +542,12 @@ fn caret_shapes(layout: &DocLayout, geo: &Geometry, doc: &Document, marks: &[Car
     shapes
 }
 
-/// Remote carets, drawn over the pages next to the local caret.
-pub(crate) fn draw_carets(app: &WordApp, painter: &Painter, layout: &DocLayout, geo: &Geometry) {
+/// Remote carets, drawn over the pages next to the local caret. `rects` and `scale` are the
+/// screen geometry the page content was just painted with: a page rect from the canvas's content
+/// space would put the caret above the page (the canvas origin is not in it).
+pub(crate) fn draw_carets(app: &WordApp, painter: &Painter, layout: &DocLayout, rects: &[Rect], scale: f32) {
     let Some(collab) = app.collab.as_ref() else { return };
-    for shape in caret_shapes(layout, geo, &app.session.doc, &caret_marks(collab)) {
+    for shape in caret_shapes(layout, rects, scale, &app.session.doc, &caret_marks(collab)) {
         for rect in &shape.selection {
             painter.rect_filled(*rect, 0.0, shape.color.gamma_multiply(0.22));
         }
@@ -556,11 +558,11 @@ pub(crate) fn draw_carets(app: &WordApp, painter: &Painter, layout: &DocLayout, 
     }
 }
 
-fn caret_at(layout: &DocLayout, geo: &Geometry, pos: &Pos) -> Option<(Pos2, Pos2)> {
+fn caret_at(layout: &DocLayout, rects: &[Rect], scale: f32, pos: &Pos) -> Option<(Pos2, Pos2)> {
     let caret = layout.caret_on(pos, 0)?;
-    let rect = geo.rects.get(caret.page)?;
+    let rect = rects.get(caret.page)?;
     let page = layout.pages.get(caret.page)?;
-    let scale = crate::canvas::page_screen_scale(*rect, page, geo.scale);
+    let scale = crate::canvas::page_screen_scale(*rect, page, scale);
     let x = rect.min.x + caret.x * scale;
     let y0 = rect.min.y + caret.top * scale;
     Some((Pos2::new(x, y0), Pos2::new(x, y0 + caret.height * scale)))
@@ -696,20 +698,14 @@ mod tests {
     fn remote_carets_are_placed_and_named() {
         let mut app = WordApp::new(wordcraft_engine::Session::new(Document::from_text("Hello world")), crate::Services::default());
         let layout = app.session.layout();
-        let geo = Geometry {
-            rects: vec![egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(612.0, 792.0))],
-            size: egui::vec2(612.0, 792.0),
-            scale: 1.0,
-            cols: 1,
-            bands: vec![(0.0, 792.0)],
-        };
+        let rects = vec![egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(612.0, 792.0))];
         let alice = Color32::from_rgb(0x1f, 0x77, 0xb4);
         let bob = Color32::from_rgb(0xd6, 0x27, 0x28);
         let marks = vec![
             CaretMark { client: "alice".into(), color: alice, selection: None, cursor: Some(Pos::body(0, 3)) },
             CaretMark { client: "bob".into(), color: bob, selection: Some((Pos::body(0, 0), Pos::body(0, 5))), cursor: Some(Pos::body(0, 5)) },
         ];
-        let shapes = caret_shapes(&layout, &geo, &app.session.doc, &marks);
+        let shapes = caret_shapes(&layout, &rects, 1.0, &app.session.doc, &marks);
         assert_eq!(shapes.len(), 2, "both peers are drawn");
         assert_eq!(shapes[0].client, "alice");
         assert_eq!(shapes[0].color, alice);
@@ -718,7 +714,13 @@ mod tests {
         assert_eq!(shapes[0].name_at.expect("a name position").x, top.x + 2.0, "the name sits beside its caret");
         assert!(shapes[1].selection.iter().any(|rect| rect.width() > 0.0), "bob's selection is marked");
 
-        let empty = caret_shapes(&layout, &geo, &app.session.doc, &[]);
+        // The pages' screen rectangles carry the canvas origin (§5.72): a page painted lower
+        // puts the peer's caret lower too, instead of above the page.
+        let lowered = vec![rects[0].translate(egui::vec2(0.0, 100.0))];
+        let moved = caret_shapes(&layout, &lowered, 1.0, &app.session.doc, &marks);
+        assert_eq!(moved[0].bar.expect("a caret bar").0.y, top.y + 100.0, "the caret follows the page on screen");
+
+        let empty = caret_shapes(&layout, &rects, 1.0, &app.session.doc, &[]);
         assert!(empty.is_empty(), "no peers, no carets");
     }
 

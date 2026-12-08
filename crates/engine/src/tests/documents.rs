@@ -268,6 +268,22 @@ fn document_ids_are_unique_across_sessions_and_replacements() {
     assert_eq!(ids(&one), vec![one.document_id()], "the replacement takes its place in the list");
 }
 
+/// A collaboration snapshot is this document's content from the room, not another file: it
+/// replaces the body and keeps the id the connection joined under. A fresh id reads as a file
+/// switch in the web shell, which closes the session that delivered the snapshot (§5.72).
+#[test]
+fn a_room_snapshot_replaces_the_body_and_keeps_the_document_id() {
+    let mut s = s();
+    let before = s.document_id();
+    run(&mut s, "text.insert", json!({"text": "mine"}));
+
+    s.set_document_from_room(wordcraft_doc::Document::from_text("the room's"));
+
+    assert_eq!(s.document_id(), before, "a room snapshot is not another document");
+    assert_eq!(text(&s), "the room's", "the body is the room's");
+    assert_eq!(ids(&s), vec![before], "the document keeps its place in the list");
+}
+
 /// A Start screen's stand-in document gives back its name: the first document a person makes is
 /// `Document1`, the next `Document2`, and after closing the last one, New makes `Document2`
 /// again only if no other document has taken it.

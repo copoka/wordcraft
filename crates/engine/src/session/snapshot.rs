@@ -5,14 +5,30 @@ use super::{Document, Session, StoryRef, next_document_id};
 impl Session {
     /// Replace the document (open/new).
     pub fn set_document(&mut self, doc: Document) {
+        self.replace_document(doc, true);
+    }
+
+    /// Replace the document with the room's copy of *this* document: a
+    /// collaboration snapshot. The tab keeps the document id it joined under.
+    /// The id names the connection's document, and a snapshot is that document's
+    /// content, not another file: minting a new id would read as "another
+    /// document became active" and make the shell close the session that
+    /// delivered the snapshot (§5.72).
+    pub fn set_document_from_room(&mut self, doc: Document) {
+        self.replace_document(doc, false);
+    }
+
+    fn replace_document(&mut self, doc: Document, new_id: bool) {
         self.autocap = None;
-        let replaced = self.document_id;
+        if new_id {
+            let replaced = self.document_id;
+            self.document_id = next_document_id();
+            if let Some(at) = self.order.iter_mut().find(|d| **d == replaced) {
+                *at = self.document_id;
+            }
+        }
         self.md_source = None;
         self.md_file = Default::default();
-        self.document_id = next_document_id();
-        if let Some(at) = self.order.iter_mut().find(|d| **d == replaced) {
-            *at = self.document_id;
-        }
         self.note_body_replaced();
         self.bib_style = doc_bib_style(&doc);
         self.doc = doc;

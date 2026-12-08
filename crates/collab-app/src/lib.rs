@@ -886,7 +886,7 @@ impl Collab {
     /// completed.
     fn apply_snapshot(&mut self, version: Version, document: &[u8], session: &mut Session) -> Result<Version, String> {
         let doc: Document = serde_json::from_slice(document).map_err(|err| format!("bad snapshot: {err}"))?;
-        session.set_document(doc);
+        session.set_document_from_room(doc);
         Ok(version)
     }
 

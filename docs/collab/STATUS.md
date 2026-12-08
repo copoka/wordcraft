@@ -5765,6 +5765,36 @@ Branch `feat/collab-adapter` head `8fb434bb8` (`7f01ab876` + increment 6; +600/�
 **PR.** `#7747` head `8fb434bb8`, `mergeable=true`, 0 unresolved threads of 21. **Next.** `crdt.*`
 once `Texts` exists, then the cabinet commit surface and lease (`adapter-increment.md`).
 
+### 5.70 Adapter increment 7: the cabinet commit surface and the lease (2026-12-08, 08:30Z)
+
+`feat/collab-adapter` head `0f7b42395` (`8fb434bb8` + increment 7; +561/−16, 7 files, `.github`
+untouched), pushed so `#7747` takes it.
+
+- **A commit is an operation behind the seam.** `Session::commit(expected)` publishes the room's
+  document and answers `Committed {version, etag}` — the cabinet's file version, not the room's.
+  `CommitRefusal` codes: `Conflict` (409, carries `copy` — the room's `.docx` at the refused
+  commit), `ReadOnly`, `Lease`, `Unauthorized`, `TooLarge`, `Unavailable`, `Refused`.
+  `DocSession::commit` sends the etag the last accepted commit returned and keeps the next one
+  (`cabinet_etag()`); the room's stored etag wins, the peer's is the fallback.
+- **The lease is part of the seam.** `Session::lease() -> Option<Lease>` names the cabinet session
+  that may write and commit and whether this peer belongs to it; `RefusalCode::Lease` refuses a
+  foreign session's writer at join and at submission. An owner of another cabinet session takes the
+  document; any other writer waits for the holder's silence TTL (ADR WC-0008).
+- **Test doubles.** `MockCabinet` holds version/etag/bytes and `edited_outside()`; `MockRelay`
+  gains `connect_in(peer, cabinet_session)`, `with_lease_ttl`, `advance(secs)`.
+- **Gates (local fallback, host `agents` still refuses — `build-host-credentials`).**
+  **52 unit + 21 conformance passed**; clippy `-D warnings` rc 0; `fmt --all --check` rc 0;
+  `xtask layers` 19 crates, no violations. `xtask ci`/`wasm` did **not** run (full workspace,
+  wasm32). Four new conformance cases: a commit stores the room's bytes and returns the cabinet's
+  version/etag, a second commit sends the first etag; a stale etag is 409 with the room's bytes as
+  a copy and the cabinet untouched; only the owner commits and a viewer is refused at the seam and
+  at the room; a session that lost the lease can neither write nor commit.
+
+**PR.** `#7747` head `0f7b42395`, `mergeable=true`, 0 unresolved of 21; its body gains an
+Accessibility section (no UI here; the panel and remote carets are UI-branch work with no kittest
+test yet — recorded, not claimed). **Next.** Wire `DocSession::commit/lease` into the web/desktop
+session and add that kittest test; `crdt.*` once `Texts` exists; §1 when the contract lands.
+
 ## 6. Where things live
 
 | Concern | File |

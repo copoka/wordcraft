@@ -419,9 +419,10 @@ fn commit_refusal_message(can_commit: bool, can_write: bool, status: &crate::col
 
 /// Commit: the room builds the file, and the server publishes it to the cabinet
 /// when it is configured with the commit callback (M87); the answer — the
-/// cabinet's version and etag — shows in the panel. A host bridge that owns the
-/// stored file instead gets `wordcraft:commit` (no `bytes`): that path is used
-/// only when the app has no live session to commit through.
+/// cabinet's version and etag — shows in the panel. The app never asks the host
+/// page to store a commit: `wordcraft:commit` is retired (ADR WC-0011). A host
+/// session always carries a room to commit through, and the cabinet's production
+/// commit is that server callback.
 pub(crate) fn request_commit(app: &mut WordApp) {
     // A commit on a session outside `InSync` would build the room's version,
     // which may not hold the newest local edit (finding 8). Say so instead of
@@ -435,26 +436,10 @@ pub(crate) fn request_commit(app: &mut WordApp) {
         app.status(message.to_string());
         return;
     }
+    // No live session means no Commit button and no room to build the file:
+    // nothing here reaches the host page (ADR WC-0011).
     if let Some(collab) = app.collab.as_mut() {
         collab.commit();
-        // On wasm the host-owned commit path below is still reachable when the
-        // session cannot commit through the room; on native it is compiled out,
-        // which is why clippy cannot see a statement after this one.
-        #[allow(clippy::needless_return)]
-        return;
-    }
-    #[cfg(target_arch = "wasm32")]
-    if let Some(session) = app.host_session.clone()
-        && let Some(commit) = &app.host_commit
-    {
-        // The cabinet assembles/fetches the file itself, so `bytes` is
-        // omitted (the contract's `bytes?` is for a host that does not hold
-        // it).
-        let result = commit(session.session_id(), None);
-        match result {
-            Ok(()) => app.status("Committing…"),
-            Err(message) => app.status(format!("Commit failed: {message}")),
-        }
     }
 }
 
@@ -722,6 +707,18 @@ mod tests {
 
         let empty = caret_shapes(&layout, &rects, 1.0, &app.session.doc, &[]);
         assert!(empty.is_empty(), "no peers, no carets");
+    }
+
+    /// Commit is the room's job. Without a live session there is no room to
+    /// build the file and the panel asks the host page for nothing:
+    /// `wordcraft:commit` is retired (ADR WC-0011), so no "Committing…" line
+    /// appears and the status is left as it was.
+    #[test]
+    fn a_commit_without_a_live_session_asks_the_host_for_nothing() {
+        let mut app = WordApp::new(wordcraft_engine::Session::new(Document::from_text("Hello")), crate::Services::default());
+        assert!(app.collab.is_none(), "single-user mode has no session");
+        request_commit(&mut app);
+        assert!(app.status_msg.is_none(), "the host was asked nothing: {:?}", app.status_msg);
     }
 
     /// A restore's line carries what the author needs to judge the loss: the

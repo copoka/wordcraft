@@ -111,6 +111,12 @@ the same counter; reopening the document in the app seeds it again.
 
 ## Callback contract (mail-frontend M87)
 
+This is the production commit path. The app's Commit button asks the room
+(`Committed` over the socket) and the server publishes the file here; the web
+panel never posts `wordcraft:commit` to the host page (ADR WC-0011). A host
+that reports a commit it performed itself can still send `wordcraft:committed`,
+which the app records.
+
 ```text
 POST {COLLAB_CABINET_URL with {sessionId} and {fileId} substituted}
 Authorization: Bearer <COLLAB_CABINET_TOKEN>

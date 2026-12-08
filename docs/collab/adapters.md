@@ -118,3 +118,22 @@ iframes under one host page with one `sid` (owner + editor), and a third pane wi
   live socket panicked; `Session::set_document_from_room` keeps the id, and `Drop for Transport`
   detaches its callbacks before closing. Remote carets were placed in the canvas's content space and
   drew above the page; they now take the pages' screen rects.
+
+## The tenth increment: the host-owned commit path is closed (2026-12-08)
+
+The panel never could post `wordcraft:commit`, and the two routes it kept apart are now one
+(ADR `WC-0011`).
+
+- **Decision.** The production commit of a live session is the server callback (M87,
+  `production.md`); the panel's Commit asks the room and stops there. The host-owned
+  `wordcraft:commit` is retired: no code path can reach it, because a `HostSession` exists only
+  when the host sent `session`, and every writer of `session` also dials a room.
+- **Code.** `request_commit` no longer has a host fallback and `WordApp::host_commit` /
+  `HostBridge::post_commit` are gone; the web shell wires no commit callback. The receive side
+  stays: `wordcraft:committed` is still recorded (`HostState::committed`, status line), so a host
+  that reports a commit it performed itself is not a protocol error.
+- **Test.** `a_commit_without_a_live_session_asks_the_host_for_nothing` in
+  `crates/ui-egui/src/collab.rs`: with no `Collab` a commit leaves the status untouched, where the
+  removed fallback would have announced "Committing…" and posted to the host.
+- **Docs.** `host-bridge.md` §3 and `production.md` §Callback contract say the app posts no
+  `<app>:commit` and name the server callback as the one production path.

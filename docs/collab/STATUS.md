@@ -5856,6 +5856,34 @@ and the two-client host run; `crdt.*` after `Texts`; §1 when `craft-libs#3235` 
 **PR.** `#7747` unchanged: `0f7b42395`, `mergeable=true`, 0 of 21 unresolved. **Next.** `crdt.*` after
 `Texts`; §1 at `craft-libs#3235`; decide whether the host-owned commit path still earns its place.
 
+### 5.73 Adapter increment 10: the host-owned commit path is closed (2026-12-08, 22:10Z)
+
+`feature/realtime-collaboration`: the production commit of a live session is the server callback
+(M87), and the panel's dead `wordcraft:commit` route is gone — ADR `WC-0011`
+(`docs/collab/adr/WC-0011-server-callback-commit.md`).
+
+- **Why it was unreachable.** Commit is drawn only in the collaboration window (`panel` returns
+  without `app.collab`), and `request_commit` returned right after `collab.commit()`. A
+  `HostSession` exists only after `wordcraft:session`, and every writer of it (`connect`) dials a
+  room first; only a failed dial clears both. No message produces "session id without a room".
+- **Code.** `request_commit` has no host fallback; `WordApp::host_commit` and
+  `HostBridge::post_commit` are removed, and `web.rs` wires no commit callback (wasm `cargo check`
+  green). The receive side stays: `wordcraft:committed` is still recorded and shown, so a host
+  reporting a commit it performed itself is not a protocol error.
+- **Test.** `collab::tests::a_commit_without_a_live_session_asks_the_host_for_nothing` — no session,
+  the status is untouched (the removed fallback announced "Committing…").
+- **Docs.** `host-bridge.md` §3, `production.md` §Callback contract and `adapters.md` §10 say the app
+  posts no `<app>:commit` and name the server callback as the one production path.
+- **Gates (local fallback; host `agents` refuses — `build-host-credentials`).** `fmt --check` 0;
+  ui-egui `collab::` 9/9; wordcraft-web native 10/10; clippy `-D warnings` on ui-egui + web (two
+  manifest `unused_dependencies` warnings are native-cfg artefacts); `cargo check -p wordcraft-web
+  --target wasm32-unknown-unknown` green; `xtask layers` 26 crates, no violations. Relinking the
+  full tree also unpacked `gccroot` again after `/tmp/opencode` was cleaned. `xtask ci`/`wasm`
+  (workspace) not run; wasm clippy fails in untouched `wordcraft-fonts` (`drop_non_drop`).
+
+**PR.** `#7747` untouched (`0f7b42395`, `mergeable=true`, 0 of 21 unresolved); this increment is
+journal commits on the branch. **Next.** `crdt.*` after `Texts`; §1 at `craft-libs#3235`.
+
 ## 6. Where things live
 
 | Concern | File |

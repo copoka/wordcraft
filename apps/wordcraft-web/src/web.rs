@@ -83,12 +83,9 @@ pub fn start() {
                     }
                     let control = crate::api::install(cc.egui_ctx.clone());
                     let mut app = WordApp::new(session, services).with_control(control);
-                    // The host owns the stored file: the Commit button asks the
-                    // cabinet (`wordcraft:commit`) instead of the sync server.
-                    if let Some(bridge) = &app_bridge {
-                        let commit_bridge = bridge.clone();
-                        app.host_commit = Some(Box::new(move |session_id: &str, bytes: Option<&[u8]>| commit_bridge.post_commit(session_id, bytes)));
-                    }
+                    // Commit goes through the live room, and the server publishes
+                    // it to the cabinet (M87, ADR WC-0011): the panel never posts
+                    // `wordcraft:commit`.
                     // Pasted pictures wait apart from dropped files: the app inserts one only when the page is the edit target (#1349).
                     app.services.pasted = Some(pasted);
                     app.autosave = false;

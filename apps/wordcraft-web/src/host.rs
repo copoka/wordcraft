@@ -112,12 +112,8 @@ impl Bridge {
         self.host.post_presence(&host_people(participants))
     }
 
-    /// `<app>:commit`: the cabinet stores the session (it owns the file).
-    pub(crate) fn post_commit(&self, session_id: &str, bytes: Option<&[u8]>) -> Result<(), String> {
-        self.host.post_commit(session_id, bytes)
-    }
-
-    /// Hear `wordcraft:open`, `wordcraft:session` and `wordcraft:committed`.
+    /// Hear `wordcraft:open`, `wordcraft:session` and `wordcraft:committed`. No
+    /// `<app>:commit` is posted: the panel commits through the room (ADR WC-0011).
     fn listen(&self, inbox: Inbox, ctx: egui::Context, events: HostInbox) {
         self.host.listen(move |message| match message {
             Message::Open { name, data } => deliver_open(&inbox, &ctx, &name, &data),

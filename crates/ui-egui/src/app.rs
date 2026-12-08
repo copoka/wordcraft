@@ -92,8 +92,6 @@ impl WordApp {
             #[cfg(target_arch = "wasm32")]
             host_session: None,
             #[cfg(target_arch = "wasm32")]
-            host_commit: None,
-            #[cfg(target_arch = "wasm32")]
             host_committed: None,
             ui: UiState {
                 tab,

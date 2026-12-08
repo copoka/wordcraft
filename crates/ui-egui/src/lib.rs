@@ -664,11 +664,8 @@ pub struct WordApp {
     /// preferences, a URL or a log.
     #[cfg(target_arch = "wasm32")]
     pub host_session: Option<wordcraft_collab_web::HostSession>,
-    /// Web: `wordcraft:commit` to the cabinet, when the host owns the commit; `None` leaves
-    /// commits to the sync server.
-    #[cfg(target_arch = "wasm32")]
-    pub host_commit: Option<Box<dyn Fn(&str, Option<&[u8]>) -> Result<(), String>>>,
-    /// Web: the version and etag the cabinet confirmed for the last host-owned commit.
+    /// Web: the version and etag the cabinet reported for the last commit it confirmed. The app
+    /// does not post `wordcraft:commit` (ADR WC-0011); this records a result a host still sends.
     #[cfg(target_arch = "wasm32")]
     pub host_committed: Option<(u64, String)>,
     pub ui: UiState,

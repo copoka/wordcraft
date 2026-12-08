@@ -27,7 +27,8 @@ pub enum Message {
     SessionState { status: String, participants: Vec<Participant> },
     /// app → host: presence for the cabinet UI
     Presence { participants: Vec<Participant> },
-    /// app → host: ask the cabinet to commit (when the host owns commit)
+    /// app → host: ask the cabinet to commit (retired for WordCraft, ADR WC-0011;
+    /// the variant stays in the shared crate)
     Commit { session_id: String, bytes: Option<Vec<u8>> },
 }
 ```
@@ -53,11 +54,13 @@ single-user mode (the rule from `INTEGRATION.md` §6).
 3. Commit goes through the room. With `COLLAB_CABINET_URL` set, the server
    builds the `.docx` and posts it to the cabinet itself (M87,
    `production.md`); every peer receives `committed` with the cabinet's
-   `version`/`etag` and the panel shows them. `wordcraft:commit` (no `bytes`:
-   the host may assemble or fetch the file itself) is used only when the app has
-   no live session to commit through, and `Message::Committed` from the host
-   remains a result the app records. The server's own commit path reports its
-   digest and warnings when no callback is configured.
+   `version`/`etag` and the panel shows them. The app posts no
+   `wordcraft:commit`: the host-owned path is retired (ADR WC-0011), because
+   the panel's Commit exists only inside a live session and that session commits
+   through the room. `Message::Committed` from the host stays a result the app
+   records, for a host that reports a commit it performed itself. The server's
+   own commit path reports its digest and warnings when no callback is
+   configured.
 4. Without `Message::Session` no network call is made: the feature flag `collab`
    stays off (TASK.md §1).
 5. **The host opens the session after the document is in the app** (ADR WC-0004).

@@ -5701,8 +5701,8 @@ insert/remove with its id, content-carrying column removal restoring what it dro
 surviving a column removal and restoring, a table replacement restoring old ids; conformance adds a
 merge, a content-carrying column removal and a cell paragraph, each across the relay.
 
-**PR.** `#7747` head `e8e56d4ff`, `mergeable=true`, `mergeable_state=clean`, 0 unresolved threads
-of 21.
+**PR.** `#7747` head `e8e56d4ff`, `mergeable=true`, 0 unresolved threads of 21; `mergeable_state`
+toggles `clean`/`unstable` (the fork has no required workflow, so this is not a conflict).
 
 **Next.** Part stories (footnotes, text boxes), comments and tracked changes; then the `crdt.*`
 passthrough once `Texts` exists and the cabinet commit surface (`adapter-increment.md`).

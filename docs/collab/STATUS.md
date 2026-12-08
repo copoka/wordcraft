@@ -5591,6 +5591,33 @@ clean (result tree `5e0b3897`). New fork branches use `49171f117` as their base;
 `mergeable=true`, no conflict with `origin/main`) — §5.62's "not in the fork yet" is
 superseded.
 
+### 5.64 Adapter increment 2: formatting and table structure (2026-12-08, 00:40Z)
+
+**Branch and drift.** `feat/collab-adapter` was 2 126 commits behind `origin/main`. The merge is
+clean, but the merged branch cannot be pushed: the range adds `.github/workflows/nightly-build.yml`,
+which the fork lacks and the token has no `workflow` scope for. The merged tree stays local
+(`backup/merged-62cbfef66`) and is what the checks ran on; the published branch is the same change
+as one commit on the fork head `0d822cf6`, rebuilt with `git checkout -B` + `cherry-pick`
+(`git reset --hard` is refused to the agent).
+
+**Increment 2.** Every node of the body (table, rows, cells, paragraphs in a cell) now gets an id
+from one document-order walk and is rebased after a structural edit. New edits: `SetFormat` (a
+boxed runs/mark/props patch, exact inverse), `InsertRow`/`RemoveRow` (content and ids travel; a
+removal's inverse restores the row whole), `InsertColumn`, and `RemoveColumn` on a plain
+rectangular grid of empty cells — the shape `insert_col` reverses exactly. Merged cells,
+content-carrying column removal and merge/split are refused (`Unsupported`) until the
+fragment-carrying inverse lands; paragraph insertion inside a cell is still top-level only. Three
+conformance cases added (formatting across the relay with a non-covering run list refused; two
+clients in different cells with a row insert; a removed row returning through its inverse). Pins
+unchanged (ADR-0016 §3), no CI change, no new dependency; 990 lines over 8 files.
+
+**Gates (local fallback).** Host `agents` still refuses (`build-host-credentials`). This machine
+had no Rust and no C compiler, so checks ran on a rustup toolchain with gcc/ld unpacked from Ubuntu
+packages under `/tmp/opencode`: `cargo test -p wordcraft-collab-adapter` **20 unit + 8 conformance
+passed**, clippy `-D warnings` rc 0, `fmt --all --check` rc 0, `xtask layers` **20 crates, no
+violations** — on both the merged tree and the published branch. `xtask wasm`/`ci` did **not** run
+(full workspace and wasm32, beyond this 4-core/7 GB machine). PR #7747 takes the increment-2 head.
+
 ## 6. Where things live
 
 | Concern | File |

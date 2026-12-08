@@ -5911,6 +5911,32 @@ journal commits on the branch. **Next.** `crdt.*` after `Texts`; §1 at `craft-l
 (one `git push fork` with the deploy key, no rewrite); §1 delegation when `craft-libs#3235` lands;
 the merge itself (`Texts`) when it exists; the human acceptance run from §5.1.
 
+### 5.75 Increment 11 is the `#7747` head, and its review round is closed (2026-12-08, 23:10Z)
+
+`feat/collab-adapter` fast-forwarded `0f7b42395 → 570892983` in one push: the range is a single
+commit and carries no `.github` file, so the fork accepted it without the workflow scope. `#7747`
+headed at the increment itself — `mergeable=true`, `clean`/`unstable`, 0 of 21 threads open.
+
+- **Gates on the pushed head (local fallback; host `agents` still refuses).** `cargo test -p
+  wordcraft-collab-adapter`: 52 unit + 22 conformance passed; clippy `-D warnings`, `fmt --check`
+  and `xtask layers` (19 crates) green. `xtask ci`/`wasm` did not run.
+- **CodeRabbit, first round on the full head.** 18 findings (`edit.rs` 13, `relay.rs` 3,
+  `session.rs` 2), every one checked against the code and fixed in `781d6e47b` (857 lines, five
+  files). The shapes: a whole-table replacement now takes the scopes of every paragraph and nested
+  table it overwrites (the relay widens them), so a merge built before a peer's typing in a cell is
+  `Stale`; column insert/remove refuse grids the walk cannot map and the removal batches its ID
+  updates; revision restore publishes a copied paragraph whole; a thread resolves its markers
+  before dropping stories; thread restore validates identities across the batch; comment ids are
+  never reused; a refused `TrackInsert` hands its text back; a refused CRDT tail keeps the join
+  replay; the first commit is checked against the room's opening etag; list references, comment
+  anchors and replacement scopes walk to `MAX_TABLE_DEPTH`.
+- **After the fixes.** 67 unit + 23 conformance pass; clippy/fmt/layers green; `#7747` head
+  `781d6e47b`, `mergeable=true`, **0 of 39 threads unresolved**; PR body restated to the head.
+- **Drift.** `origin/main` moved `4f71eade → 6dbdee138`; `merge-tree` against it is clean.
+
+**Next.** §1 delegation when `craft-libs#3235` lands; applying the `crdt` journal is `Texts`; the
+human acceptance run from §5.1.
+
 ## 6. Where things live
 
 | Concern | File |

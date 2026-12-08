@@ -22,7 +22,7 @@ use wordcraft_collab::wire::{ClientMsg, OpKind, ServerMsg, Target, Version};
 use wordcraft_collab_app::{
     CATCH_UP_REASON, CopyBuffer, Divergence, Outcome, RESYNC_REASON, SnapshotBuffer, SyncState, WelcomeState, apply_presence,
 };
-pub use wordcraft_collab_app::{Commit, CommitCopy, Cursor, ParticipantView, Restore, Status};
+pub use wordcraft_collab_app::{Commit, CommitCopy, Cursor, Lease, ParticipantView, Restore, Status};
 /// An id for one editing session: two apps on the same document must not share
 /// an operation id space (`wordcraft_collab_client::session_client_id`).
 pub use wordcraft_collab_client::session_client_id;
@@ -312,6 +312,9 @@ pub struct Collab {
     /// that follows clears the status and not this: the author keeps seeing what
     /// the restore cost until the session ends.
     restore: Option<Restore>,
+    /// The room refused this session a write with `Lease`: another cabinet
+    /// session holds the document (ADR WC-0008).
+    lease_refused: bool,
     /// Operations planned before `welcome`; replayed through [`Client::op`] so
     /// their ids stay ordered. They wait for the document to reach the room's
     /// head: a welcome that announces a `tail` is not that moment.
@@ -358,6 +361,7 @@ impl Collab {
             last_presence_ms: 0.0,
             last_error: None,
             restore: None,
+            lease_refused: false,
             waiting: VecDeque::new(),
             resent: false,
             transport,
@@ -411,6 +415,13 @@ impl Collab {
 
     pub fn last_commit(&self) -> Option<&Commit> {
         self.commit.as_ref()
+    }
+
+    /// The document's write lease as this tab knows it: the cabinet session the host opened and
+    /// whether that session holds the document. `held` is false after the room refused a write
+    /// with `Lease` (ADR WC-0008).
+    pub fn lease(&self) -> Option<Lease> {
+        wordcraft_collab_app::lease_of(Some(self.session_id.as_str()), self.lease_refused)
     }
 
     pub fn last_error(&self) -> Option<&str> {
@@ -508,6 +519,10 @@ impl Collab {
     fn on_event(&mut self, event: Event, session: &mut Session) {
         match event {
             Event::Welcome { version, resync, role, participants, dropped, catching_up, .. } => {
+                // A welcome is the room accepting this join: for a writer that
+                // means its cabinet session holds the document, since a refusal
+                // would have come instead (ADR WC-0008).
+                self.lease_refused = false;
                 // The room's head is this base once the document has it (ADR
                 // WC-0008): a restored room answers below it, and keeping the
                 // higher number would plan the next operation on a document the
@@ -565,6 +580,15 @@ impl Collab {
                 if resync {
                     self.request_snapshot();
                 }
+            }
+            Event::Lease { reason } => {
+                // Another cabinet session holds the document (ADR WC-0008): the
+                // edit stays queued and the panel names the holder instead of
+                // showing a document the room moved away from.
+                self.lease_refused = true;
+                self.status = Status::Resyncing;
+                self.last_error = Some(reason);
+                self.request_snapshot();
             }
             Event::Presence { client_id, role, state } => self.presence_of(&client_id, &role, &state),
             Event::Left { client_id } => self.participants.retain(|participant| participant.client_id != client_id),
@@ -914,6 +938,7 @@ mod tests {
             last_presence_ms: 0.0,
             last_error: None,
             restore: None,
+            lease_refused: false,
             waiting: VecDeque::new(),
             resent: false,
         }
@@ -1201,6 +1226,38 @@ mod tests {
         assert!(collab.restore().is_none(), "nothing was taken");
         assert_eq!(*collab.status(), Status::InSync);
         assert_eq!(collab.last_error(), None, "an ordinary handshake is not an error");
+    }
+
+    /// The document's lease as the panel shows it: the cabinet session the host opened, whether
+    /// that session holds the document, and a `Lease` refusal naming another holder until the
+    /// next welcome (ADR WC-0008). The app-side counterpart of the adapter's `Session::lease()`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_lease_refusal_is_named_and_a_welcome_restores_it() {
+        use wordcraft_collab::wire::{Reject, RejectCode};
+
+        let opened = HostSession::new("s1", "wss://collab.example/ws", "jwt-1", "owner");
+        let mut collab = test_collab(&opened, "c1");
+        let lease = collab.lease().expect("the host opened a cabinet session");
+        assert_eq!(lease.session, "s1", "the session id the host opened is the lease's identity");
+        assert!(lease.held, "nothing has refused a write yet");
+
+        let mut session = Session::new(wordcraft_doc::Document::new());
+        let reject = ServerMsg::Rejected { reject: Reject::new(OpId::new("c1", 1), RejectCode::Lease, "another session holds this document") };
+        collab.on_text(&serde_json::to_string(&reject).expect("json"), &mut session);
+        assert!(!collab.lease().expect("the session is still known").held, "the refusal says another cabinet session holds it");
+
+        let welcome = serde_json::to_string(&ServerMsg::Welcome {
+            session_id: "s1".into(),
+            role: "owner".into(),
+            version: 0,
+            epoch: 0,
+            participants: Vec::new(),
+            resync: false,
+        })
+        .expect("json");
+        collab.on_text(&welcome, &mut session);
+        assert!(collab.lease().expect("known").held, "a welcome is the room accepting this session's join");
     }
 
     /// ADR-0025: a welcome with `resync: true` is the room's word that its

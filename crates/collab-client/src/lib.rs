@@ -85,6 +85,10 @@ pub enum State {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Welcome {
+        /// The cabinet session (the JWT's `sid`) the room knows this connection by. The document's
+        /// write lease belongs to one cabinet session at a time (ADR WC-0008), so the app shows
+        /// the session it is in and whether that session holds the document.
+        session_id: String,
         version: Version,
         epoch: u64,
         resync: bool,
@@ -120,6 +124,12 @@ pub enum Event {
     },
     Rejected {
         reject: Reject,
+    },
+    /// The room refused a write because another cabinet session holds the document's lease
+    /// (ADR WC-0008). Distinct from [`Event::Resync`]: the edit stays queued and the connection's
+    /// session is the thing to name, not the document's version.
+    Lease {
+        reason: String,
     },
     /// The client must fetch a snapshot and then resend confirmed-only state.
     Resync {
@@ -341,7 +351,7 @@ impl Client {
     /// Handle one server message.
     pub fn on(&mut self, msg: ServerMsg) -> Event {
         match msg {
-            ServerMsg::Welcome { version, epoch, resync, role, participants, .. } => {
+            ServerMsg::Welcome { session_id, version, epoch, resync, role, participants, .. } => {
                 let dropped = self.adopt_head(version);
                 self.epoch = epoch;
                 if !dropped.is_empty() && !resync {
@@ -369,7 +379,7 @@ impl Client {
                     self.replaying = false;
                     self.state = State::Joined;
                 }
-                Event::Welcome { version, epoch, resync, role, participants, dropped, catching_up }
+                Event::Welcome { session_id, version, epoch, resync, role, participants, dropped, catching_up }
             }
             ServerMsg::Tail { entries } => {
                 // A reconnect the journal still covers is answered with the
@@ -417,6 +427,13 @@ impl Client {
                     // is resent keeps its entry, so the answer the retry produces
                     // moves the stack the server moved (`confirm`).
                     self.history_pending.remove(&reject.op_id);
+                }
+                if reject.code == RejectCode::Lease {
+                    // The lease belongs to a cabinet session, not to this operation (ADR WC-0008):
+                    // the edit stays queued and the app names the holder instead of asking for a
+                    // new document.
+                    self.state = State::Resyncing;
+                    return Event::Lease { reason: reject.message.clone() };
                 }
                 if reject.retryable || reject.code == RejectCode::Gone {
                     self.state = State::Resyncing;

@@ -148,6 +148,30 @@ impl SnapshotBuffer {
     }
 }
 
+/// The document's write lease as a connection can know it: the cabinet session (the JWT's
+/// `sid`) the room knows this peer by, and whether that session holds the document. The lease
+/// belongs to one cabinet session at a time; a writer of another is refused `Lease` until the
+/// holder has been silent for the lease's TTL (ADR WC-0008). The participants panel shows this
+/// instead of guessing why writing is paused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lease {
+    /// The cabinet session this peer belongs to.
+    pub session: String,
+    /// Whether that session holds the document (no `Lease` refusal has arrived).
+    pub held: bool,
+}
+
+/// Whether a rejection says another cabinet session holds the document's lease (ADR WC-0008).
+pub fn lease_refused(reject: &Reject) -> bool {
+    reject.code == RejectCode::Lease
+}
+
+/// What a connection knows about the lease, if the room has named its cabinet session.
+pub fn lease_of(session: Option<&str>, refused: bool) -> Option<Lease> {
+    let session = session?;
+    Some(Lease { session: session.to_string(), held: !refused })
+}
+
 /// What a refusal means for the session. The room refuses before changing the
 /// document, so a refused undo (`undo-conflict`) is not a broken session: it is
 /// shown as an error and editing continues with its stack intact (ADR-0010). A
@@ -538,6 +562,12 @@ pub struct Collab {
     /// snapshot that follows clears the status and not this: the author keeps
     /// seeing what the restore cost until the session ends.
     restore: Option<Restore>,
+    /// The cabinet session the room's welcome named (the JWT's `sid`): the lease
+    /// belongs to one cabinet session at a time, so the panel can say whose it is.
+    cabinet_session: Option<String>,
+    /// The room refused this session a write with `Lease`: another cabinet
+    /// session holds the document (ADR WC-0008).
+    lease_refused: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -577,6 +607,8 @@ impl Collab {
             last_presence: None,
             last_error: None,
             restore: None,
+            cabinet_session: None,
+            lease_refused: false,
         })
     }
 
@@ -623,6 +655,17 @@ impl Collab {
 
     pub fn last_commit(&self) -> Option<&Commit> {
         self.commit.as_ref()
+    }
+
+    /// The cabinet session this connection belongs to, once the room's welcome named it.
+    pub fn cabinet_session(&self) -> Option<&str> {
+        self.cabinet_session.as_deref()
+    }
+
+    /// The document's write lease as this connection knows it: whose cabinet session it is and
+    /// whether that session holds the document. `None` until a welcome names the session.
+    pub fn lease(&self) -> Option<Lease> {
+        lease_of(self.cabinet_session.as_deref(), self.lease_refused)
     }
 
     pub fn last_error(&self) -> Option<&str> {
@@ -679,7 +722,13 @@ impl Collab {
 
     fn on_event(&mut self, event: Event, session: &mut Session) {
         match event {
-            Event::Welcome { version, resync, role, participants, dropped, catching_up, .. } => {
+            Event::Welcome { session_id, version, resync, role, participants, dropped, catching_up, .. } => {
+                // The room named the cabinet session this connection belongs to. A
+                // welcome is also the room accepting the join, which for a writer
+                // means the session holds the document: a refusal would have come
+                // instead (ADR WC-0008).
+                self.cabinet_session = Some(session_id);
+                self.lease_refused = false;
                 // The room's head is this base once the document has it (ADR
                 // WC-0008): a restored room answers below it, and keeping the
                 // higher number would plan the next operation on a document the
@@ -739,6 +788,15 @@ impl Collab {
                 if resync {
                     let _ = self.handle.resync();
                 }
+            }
+            Event::Lease { reason } => {
+                // Another cabinet session holds the document (ADR WC-0008): the
+                // edit stays queued and the panel names the holder instead of
+                // showing a document the room moved away from.
+                self.lease_refused = true;
+                self.status = Status::Resyncing;
+                self.last_error = Some(reason);
+                let _ = self.handle.resync();
             }
             Event::Presence { client_id, role, state } => self.presence_of(&client_id, &role, &state),
             Event::Left { client_id } => self.participants.retain(|participant| participant.client_id != client_id),

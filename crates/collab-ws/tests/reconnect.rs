@@ -191,7 +191,7 @@ async fn a_resync_intent_is_sent_while_the_client_is_resyncing() {
 
     handle.submit(OpKind::Primitive, Target::new("body", 7, 0), json!({"op": "insert_text", "text": "Hi"})).expect("submit");
     let event = timeout(WAIT, handle.events.recv()).await.expect("refusal").expect("event");
-    assert!(matches!(event, TransportEvent::Event(Event::Resync { .. })), "the client asks for a snapshot, {event:?}");
+    assert!(matches!(event, TransportEvent::Event(Event::Lease { .. })), "the refusal names the lease, {event:?}");
 
     handle.resync().expect("the app asks for the snapshot from the resync handler");
     server.await.expect("the fake server finished");

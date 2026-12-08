@@ -5795,6 +5795,36 @@ Accessibility section (no UI here; the panel and remote carets are UI-branch wor
 test yet — recorded, not claimed). **Next.** Wire `DocSession::commit/lease` into the web/desktop
 session and add that kittest test; `crdt.*` once `Texts` exists; §1 when the contract lands.
 
+### 5.71 The app side of the lease and the panel's test (2026-12-08, 12:20Z)
+
+`feature/realtime-collaboration` (7 files, `.github` untouched), pushed to `copoka/wordcraft`.
+Increment 8 is the app wiring §5.70 named, done here because the app sessions live here:
+`crates/collab-adapter` is cut from `origin/main` with no app crate, so the app-side counterpart of
+`Session::lease()` goes in the sessions the apps use (commit was wired in §5.6x).
+
+- **The cabinet session is part of the welcome.** `Event::Welcome` carries `session_id` (the JWT's
+  `sid`); both `Collab`s answer `Lease { session, held }` — the seam's shape. `held` is false after a
+  `Lease` refusal until a welcome accepts the session again.
+- **A lease refusal is its own event.** `RejectCode::Lease`, being retryable, used to arrive as
+  `Event::Resync` and ask for a snapshot that cannot hand out a lease. It is now `Event::Lease`:
+  the edit stays queued for the retry, the panel names the holder, a snapshot catches up on its edits.
+- **The panel is data plus a renderer.** `panel` gathers `PanelView` (status, role, can-write,
+  Commit and its reason, names/roles/colours, restore, error, last commit, lease);
+  `panel_window`/`panel_ui` draw it and answer `PanelAction { commit, save_copy }`.
+- **Remote carets resolve first, paint second.** `caret_marks` resolves presence to positions,
+  `caret_shapes` places bar, name and selection boxes (pure geometry), `draw_carets` paints.
+
+**Gates (local fallback, host `agents` still refuses — `build-host-credentials`).**
+`collab-client` 53, `collab-app` 31, `collab-web` 19, `collab-ws` 3 passed. `ui-egui` lib: **1353
+passed, 5 failed, 3 ignored** — all five are the environment (three wgpu "No adapter found", two
+font/CJK metrics), none in the changed module; its 8 `collab::tests` pass, with 4 new kittest ones
+(names/roles, keyboard Commit, editor's disabled Commit, lease line, copy action) and a caret-shape
+test. clippy `-D warnings` rc 0, `fmt --all --check` rc 0, `xtask layers` **26 crates, no
+violations**. `xtask ci`/`wasm` did **not** run (workspace, wasm32, 4 cores).
+
+**PR.** `#7747` unchanged: `0f7b42395`, `mergeable=true`, 0 of 21 unresolved. **Next.** Trunk build
+and the two-client host run; `crdt.*` after `Texts`; §1 when `craft-libs#3235` lands.
+
 ## 6. Where things live
 
 | Concern | File |

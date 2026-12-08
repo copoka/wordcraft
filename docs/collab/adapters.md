@@ -73,3 +73,25 @@ move onto it. Anything that needs a contract change is an issue on `craft-libs`,
 Landed as `crates/collab-adapter` on `feat/collab-adapter` from `origin/main` (STATUS §5.62): the
 five cases above over the seam, no wire type, no pin. The missing shared contract is
 `craft-libs#3235`; the branch waits for the fork push (STATUS §5.62).
+
+## The eighth increment: the lease and the panel in the app (2026-12-08)
+
+The adapter branch stops at the seam; an app calls it. This increment is that call site on
+`feature/realtime-collaboration`, where the desktop (`crates/collab-app`) and web (`crates/collab-web`)
+sessions live — the adapter crate is cut from `origin/main` and has no app crate, so the
+app-side counterpart of `Session::lease()` is implemented in the session types the apps run:
+
+- the room's welcome names the cabinet session (the JWT's `sid`), and both sessions answer
+  `Lease { session, held }` — the seam's shape, `held` false after a `Lease` refusal until a
+  welcome accepts the session again;
+- a `Lease` refusal is its own event, not a resync: the edit stays queued and the panel names the
+  holder instead of asking for a snapshot that cannot hand out a lease;
+- the participants panel is `PanelView` (status, role, can-write, Commit and its reason,
+  names/roles/colours, restore, error, last commit, lease) plus `panel_window`/`panel_ui`; remote
+  carets are `caret_marks` (presence to positions), `caret_shapes` (bar, name, selection — pure
+  geometry) and `draw_carets` (paint). The panel and the carets have kittest/geometry tests.
+
+Still not here: `DocSession::commit/lease` itself, which lives on the adapter branch and is the
+one-line delegation when `craft-libs#3235` lands and the app adapter is merged; `crdt.*` after
+`Texts`; the trunk build and the two-client host run.
+

@@ -195,9 +195,47 @@ pub(crate) fn tick(app: &mut WordApp, ctx: &egui::Context) {
     }
 }
 
-/// The participants panel: status, role and who is here.
-pub(crate) fn panel(app: &mut WordApp, ctx: &egui::Context) {
-    let Some(collab) = app.collab.as_ref() else { return };
+/// One row of the participants panel: who is here and in what role.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PanelParticipant {
+    pub name: String,
+    pub role: String,
+    pub color: Option<String>,
+}
+
+/// What the participants panel shows, gathered from the session.
+///
+/// Plain data, not a session: the socket is not a fixture, so the panel is drawn from this and
+/// kittest can drive it (roles, names, focus, the keyboard path to Commit) without a live room.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PanelView {
+    pub status: &'static str,
+    pub role: &'static str,
+    pub can_commit: bool,
+    /// The role may edit (owner or editor); a viewer's read-only status is not the lease's fault.
+    pub can_write: bool,
+    /// Why Commit is disabled while the role could commit (the session is paused).
+    pub commit_blocked: Option<&'static str>,
+    pub participants: Vec<PanelParticipant>,
+    /// A restored room's head and the operations it dropped (ADR WC-0008).
+    pub restored: Option<(u64, Vec<String>)>,
+    pub error: Option<String>,
+    pub conflict: bool,
+    pub can_save_copy: bool,
+    pub last_commit: Option<crate::collab_session::Commit>,
+    /// Whose cabinet session holds the document's write lease (ADR WC-0008).
+    pub lease: Option<crate::collab_session::Lease>,
+}
+
+/// What a click or a key in the panel asks the app to do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PanelAction {
+    pub commit: bool,
+    pub save_copy: bool,
+}
+
+/// Gather the panel's data from the session.
+fn panel_view(collab: &crate::collab_session::Collab) -> PanelView {
     let status = match collab.status() {
         crate::collab_session::Status::Connecting => "connecting…",
         crate::collab_session::Status::InSync => "synchronized",
@@ -208,75 +246,124 @@ pub(crate) fn panel(app: &mut WordApp, ctx: &egui::Context) {
     };
     let role = collab.role();
     let can_commit = collab.can_commit();
-    let commit_blocked = !can_commit && role.can_commit();
-    let participants: Vec<_> = collab
-        .participants()
-        .iter()
-        .map(|participant| (participant.client_id.clone(), participant.role.clone(), participant.color.clone()))
-        .collect();
-    // A refused commit (409) keeps its reason in `conflict`; the error line
-    // shows it and the owner gets the copy action (TASK.md §6).
+    // A refused commit (409) keeps its reason in `conflict`; the error line shows it and the owner
+    // gets the copy action (TASK.md §6).
     let conflict = collab.conflict().map(str::to_string);
-    let error = conflict.clone().or_else(|| collab.last_error().map(str::to_string));
-    // A restored room cleared this session's queue: the notice outlives the
-    // snapshot that moves the status back (ADR WC-0008).
-    let restored = collab.restore().map(|restore| {
-        let dropped: Vec<String> = restore.dropped().iter().map(ToString::to_string).collect();
-        (restore.head(), dropped)
-    });
-    let can_save_copy = collab.role().can_commit();
-    let last_commit = collab.last_commit().cloned();
-    let mut commit_clicked = false;
-    let mut copy_clicked = false;
+    PanelView {
+        status,
+        role: role.as_str(),
+        can_commit,
+        can_write: role.can_write(),
+        commit_blocked: (!can_commit && role.can_commit()).then(|| commit_blocked_message(collab.status())),
+        participants: collab
+            .participants()
+            .iter()
+            .map(|participant| PanelParticipant {
+                name: participant.client_id.clone(),
+                role: participant.role.clone(),
+                color: participant.color.clone(),
+            })
+            .collect(),
+        // A restored room cleared this session's queue: the notice outlives the snapshot that
+        // moves the status back (ADR WC-0008).
+        restored: collab.restore().map(|restore| {
+            let dropped: Vec<String> = restore.dropped().iter().map(ToString::to_string).collect();
+            (restore.head(), dropped)
+        }),
+        error: conflict.clone().or_else(|| collab.last_error().map(str::to_string)),
+        conflict: conflict.is_some(),
+        can_save_copy: collab.role().can_commit(),
+        last_commit: collab.last_commit().cloned(),
+        lease: collab.lease(),
+    }
+}
+
+/// The participants panel's window: status, role, who is here and whose session holds the lease.
+fn panel_window(ctx: &egui::Context, view: &PanelView) -> PanelAction {
+    let mut action = PanelAction::default();
     egui::Window::new("Collaboration").anchor(Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -12.0)).resizable(false).collapsible(true).show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(status);
-            ui.separator();
-            ui.label(role.as_str());
-            if can_commit && ui.button("Commit").clicked() {
-                commit_clicked = true;
-            }
-            // The owner keeps a Commit button while the session is paused, so
-            // the reason a commit is refused is visible where the action is
-            // (finding 8) instead of the button silently disappearing.
-            if commit_blocked {
-                ui.add_enabled(false, egui::Button::new("Commit")).on_hover_text(commit_blocked_message(collab.status()));
-            }
-        });
-        if let Some((head, dropped)) = &restored {
-            ui.separator();
-            ui.colored_label(ui.visuals().warn_fg_color, restore_line(*head, dropped));
-        }
+        action = panel_ui(ui, view);
+    });
+    action
+}
+
+/// Draw the panel's contents; separated from the window so a test can render it with kittest and
+/// read the action a click or an Enter on the focused button produced.
+fn panel_ui(ui: &mut egui::Ui, view: &PanelView) -> PanelAction {
+    let mut action = PanelAction::default();
+    ui.horizontal(|ui| {
+        ui.label(view.status);
         ui.separator();
-        for (index, (client, participant_role, color)) in participants.iter().enumerate() {
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, egui::CornerRadius::same(2), participant_color(color.as_deref(), index));
-                ui.label(format!("{client} · {participant_role}"));
-            });
+        ui.label(view.role);
+        if view.can_commit && ui.button("Commit").clicked() {
+            action.commit = true;
         }
-        if let Some(error) = error {
-            ui.separator();
-            ui.colored_label(ui.visuals().error_fg_color, error);
-        }
-        if conflict.is_some() && can_save_copy && ui.button(tl!("Save a copy…")).clicked() {
-            copy_clicked = true;
-        }
-        if let Some(commit) = &last_commit {
-            ui.separator();
-            ui.label(format!("committed v{} · {}", commit.version, &commit.sha256[..commit.sha256.len().min(12)]));
-            if let Some(cabinet) = &commit.cabinet {
-                ui.label(format!("cabinet version {} · etag {}", cabinet.version, cabinet.etag));
-            }
-            for warning in &commit.warnings {
-                ui.colored_label(ui.visuals().warn_fg_color, warning);
-            }
+        // The owner keeps a Commit button while the session is paused, so the reason a commit is
+        // refused is visible where the action is (finding 8) instead of the button silently
+        // disappearing.
+        if let Some(reason) = view.commit_blocked {
+            ui.add_enabled(false, egui::Button::new("Commit")).on_hover_text(reason);
         }
     });
-    if commit_clicked {
+    if let Some((head, dropped)) = &view.restored {
+        ui.separator();
+        ui.colored_label(ui.visuals().warn_fg_color, restore_line(*head, dropped));
+    }
+    ui.separator();
+    for (index, participant) in view.participants.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, egui::CornerRadius::same(2), participant_color(participant.color.as_deref(), index));
+            ui.label(format!("{} · {}", participant.name, participant.role));
+        });
+    }
+    if let Some(error) = &view.error {
+        ui.separator();
+        ui.colored_label(ui.visuals().error_fg_color, error);
+    }
+    if view.conflict && view.can_save_copy && ui.button(tl!("Save a copy…")).clicked() {
+        action.save_copy = true;
+    }
+    if let Some(commit) = &view.last_commit {
+        ui.separator();
+        ui.label(format!("committed v{} · {}", commit.version, &commit.sha256[..commit.sha256.len().min(12)]));
+        if let Some(cabinet) = &commit.cabinet {
+            ui.label(format!("cabinet version {} · etag {}", cabinet.version, cabinet.etag));
+        }
+        for warning in &commit.warnings {
+            ui.colored_label(ui.visuals().warn_fg_color, warning);
+        }
+    }
+    if let Some(lease) = &view.lease {
+        ui.separator();
+        if lease.held {
+            ui.label(format!("session {}", lease.session));
+        } else if view.can_write {
+            // The adapter's `Session::lease()` names the holder; the panel says why writing is
+            // paused instead of leaving a refused edit unexplained (ADR WC-0008).
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!("Another cabinet session holds this document; writing resumes when it has been silent (session {})", lease.session),
+            );
+        } else {
+            // A viewer never had the write lease to lose.
+            ui.label(format!("session {} · read-only", lease.session));
+        }
+    }
+    action
+}
+
+/// The participants panel: status, role and who is here.
+pub(crate) fn panel(app: &mut WordApp, ctx: &egui::Context) {
+    let Some(collab) = app.collab.as_ref() else { return };
+    let view = panel_view(collab);
+    let action = panel_window(ctx, &view);
+    if action.commit {
         request_commit(app);
     }
-    if copy_clicked && let Some(collab) = app.collab.as_mut() {
+    if action.save_copy
+        && let Some(collab) = app.collab.as_mut()
+    {
         collab.request_copy();
         app.status(tl!("Preparing a copy of the room's file…"));
     }
@@ -372,37 +459,99 @@ pub(crate) fn request_commit(app: &mut WordApp) {
     }
 }
 
-/// Remote carets, drawn over the pages next to the local caret.
-pub(crate) fn draw_carets(app: &WordApp, painter: &Painter, layout: &DocLayout, geo: &Geometry) {
-    let Some(collab) = app.collab.as_ref() else { return };
+/// A remote caret resolved on this replica: whose it is, its colour, and the document positions
+/// this replica can draw it at. Resolving the session's node ids to positions is the connection's
+/// job; the drawing below works from these marks, so it can be tested without a room.
+#[derive(Clone, Debug)]
+pub(crate) struct CaretMark {
+    pub client: String,
+    pub color: Color32,
+    pub selection: Option<(Pos, Pos)>,
+    pub cursor: Option<Pos>,
+}
+
+/// A painted remote caret: its bar on the page, where its name sits and its selection's boxes.
+#[derive(Clone, Debug)]
+pub(crate) struct CaretShape {
+    pub client: String,
+    pub color: Color32,
+    pub bar: Option<(Pos2, Pos2)>,
+    pub name_at: Option<Pos2>,
+    pub selection: Vec<egui::Rect>,
+}
+
+/// Resolve every other peer's presence to positions of the document this replica holds. The
+/// session's own caret is left out: it is the local one.
+fn caret_marks(collab: &crate::collab_session::Collab) -> Vec<CaretMark> {
     let own = collab.client_id();
+    let mut marks = Vec::new();
     for (index, participant) in collab.participants().iter().enumerate() {
         if participant.client_id == own {
             continue;
         }
-        let color = participant_color(participant.color.as_deref(), index);
-        if let Some((anchor, focus)) = &participant.selection
-            && let (Some(a), Some(b)) = (collab.cursor_position(anchor), collab.cursor_position(focus))
-        {
-            let (a, b) = if a <= b { (a, b) } else { (b, a) };
-            for (page, rect) in layout.selection_rects(&app.session.doc, &a, &b, 0) {
+        let selection =
+            participant.selection.as_ref().and_then(|(anchor, focus)| Some((collab.cursor_position(anchor)?, collab.cursor_position(focus)?)));
+        let cursor = participant.cursor.as_ref().and_then(|cursor| collab.cursor_position(cursor));
+        marks.push(CaretMark {
+            client: participant.client_id.clone(),
+            color: participant_color(participant.color.as_deref(), index),
+            selection,
+            cursor,
+        });
+    }
+    marks
+}
+
+/// Place the marks on the pages: a caret's bar, its name's position and its selection's boxes.
+/// Pure geometry (no painter), so a test can check where a peer's caret lands and that the own
+/// one is not drawn.
+fn caret_shapes(layout: &DocLayout, geo: &Geometry, doc: &Document, marks: &[CaretMark]) -> Vec<CaretShape> {
+    let mut shapes = Vec::new();
+    for mark in marks {
+        let mut selection = Vec::new();
+        if let Some((anchor, focus)) = &mark.selection {
+            let (a, b) = if anchor <= focus { (anchor, focus) } else { (focus, anchor) };
+            for (page, rect) in layout.selection_rects(doc, a, b, 0) {
                 if let Some(screen) = geo.rects.get(page)
                     && let Some(page_layout) = layout.pages.get(page)
                 {
                     let scale = crate::canvas::page_screen_scale(*screen, page_layout, geo.scale);
-                    let on_screen = egui::Rect::from_min_size(
+                    selection.push(egui::Rect::from_min_size(
                         Pos2::new(screen.min.x + rect.x * scale, screen.min.y + rect.y * scale),
                         egui::vec2(rect.w * scale, rect.h * scale),
-                    );
-                    painter.rect_filled(on_screen, 0.0, color.gamma_multiply(0.22));
+                    ));
                 }
             }
         }
-        let Some(cursor) = &participant.cursor else { continue };
-        let Some(pos) = collab.cursor_position(cursor) else { continue };
-        if let Some(at) = caret_at(layout, geo, &pos) {
-            painter.line_segment([at.0, at.1], Stroke::new(1.5, color));
-            painter.text(Pos2::new(at.0.x + 2.0, at.0.y - 2.0), Align2::LEFT_BOTTOM, &participant.client_id, FontId::proportional(10.0), color);
+        let Some(pos) = &mark.cursor else {
+            if !selection.is_empty() {
+                // A selection without a cursor still shows where the peer is.
+                shapes.push(CaretShape { client: mark.client.clone(), color: mark.color, bar: None, name_at: None, selection });
+            }
+            continue;
+        };
+        let Some((top, bottom)) = caret_at(layout, geo, pos) else { continue };
+        shapes.push(CaretShape {
+            client: mark.client.clone(),
+            color: mark.color,
+            bar: Some((top, bottom)),
+            name_at: Some(Pos2::new(top.x + 2.0, top.y - 2.0)),
+            selection,
+        });
+    }
+    shapes
+}
+
+/// Remote carets, drawn over the pages next to the local caret.
+pub(crate) fn draw_carets(app: &WordApp, painter: &Painter, layout: &DocLayout, geo: &Geometry) {
+    let Some(collab) = app.collab.as_ref() else { return };
+    for shape in caret_shapes(layout, geo, &app.session.doc, &caret_marks(collab)) {
+        for rect in &shape.selection {
+            painter.rect_filled(*rect, 0.0, shape.color.gamma_multiply(0.22));
+        }
+        if let (Some((top, bottom)), Some(name_at)) = (shape.bar, shape.name_at) {
+            painter.line_segment([top, bottom], Stroke::new(1.5, shape.color));
+            painter.text(name_at, Align2::LEFT_BOTTOM, &shape.client, FontId::proportional(10.0), shape.color);
         }
     }
 }
@@ -437,6 +586,141 @@ fn participant_color(color: Option<&str>, index: usize) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    /// A harness over the panel's window, with the action its last frame produced.
+    fn panel_harness(view: PanelView) -> (egui_kittest::Harness<'static, PanelView>, Rc<RefCell<PanelAction>>) {
+        let action = Rc::new(RefCell::new(PanelAction::default()));
+        let seen = action.clone();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(420.0, 320.0)).build_ui_state(
+            move |ui, view: &mut PanelView| {
+                // The panel answers per frame; a key or a click lasts one frame, so keep what it
+                // asked for instead of overwriting it with the next, quiet one.
+                let next = panel_window(ui.ctx(), view);
+                let mut seen_action = seen.borrow_mut();
+                seen_action.commit |= next.commit;
+                seen_action.save_copy |= next.save_copy;
+            },
+            view,
+        );
+        h.run_steps(3);
+        (h, action)
+    }
+
+    fn owner_view() -> PanelView {
+        PanelView {
+            status: "synchronized",
+            role: "owner",
+            can_commit: true,
+            can_write: true,
+            participants: vec![
+                PanelParticipant { name: "alice".into(), role: "owner".into(), color: None },
+                PanelParticipant { name: "bob".into(), role: "editor".into(), color: Some("#1f77b4".into()) },
+            ],
+            lease: Some(crate::collab_session::Lease { session: "session-7".into(), held: true }),
+            ..PanelView::default()
+        }
+    }
+
+    /// The panel names every peer with its role, shows whose cabinet session holds the document,
+    /// and the owner can reach Commit with the keyboard: focus the button, press Enter.
+    #[test]
+    fn the_panel_names_the_peers_and_the_owner_commits_from_the_keyboard() {
+        let (mut h, action) = panel_harness(owner_view());
+        assert!(h.query_by_label("alice · owner").is_some(), "the owner's name and role are shown");
+        assert!(h.query_by_label("bob · editor").is_some(), "an editor's name and role are shown");
+        assert!(h.query_by_label("session session-7").is_some(), "the cabinet session the lease names is shown");
+
+        h.get_by_label("Commit").focus();
+        h.run_steps(1);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert!(action.borrow().commit, "Enter on the focused Commit asks the session to commit");
+    }
+
+    /// An editor may write but not commit: the button is there, disabled, names the restriction,
+    /// and the keyboard path does nothing.
+    #[test]
+    fn an_editors_commit_is_disabled_and_names_the_restriction() {
+        let view = PanelView { role: "editor", can_commit: false, commit_blocked: Some("Only the owner can commit this document"), ..owner_view() };
+        let (mut h, action) = panel_harness(view);
+        let commit = h.get_by_label("Commit");
+        assert!(commit.accesskit_node().is_disabled(), "an editor's Commit is disabled");
+        commit.focus();
+        h.run_steps(1);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert!(!action.borrow().commit, "a disabled Commit is not activated by the keyboard");
+    }
+
+    /// When another cabinet session holds the document, the panel says so — the app-side version
+    /// of the adapter's `Session::lease()` — instead of leaving a refused write unexplained.
+    #[test]
+    fn a_lease_held_by_another_session_is_named() {
+        let view = PanelView { lease: Some(crate::collab_session::Lease { session: "session-9".into(), held: false }), ..owner_view() };
+        let (h, _) = panel_harness(view);
+        let line = "Another cabinet session holds this document; writing resumes when it has been silent (session session-9)";
+        assert!(h.query_by_label(line).is_some(), "the holder is named: {line}");
+
+        // A viewer could not write with or without the lease: the panel does not blame another
+        // session for a restriction that is the role's.
+        let viewer = PanelView { role: "viewer", can_write: false, ..owner_view() };
+        let view = PanelView { lease: Some(crate::collab_session::Lease { session: "session-9".into(), held: false }), ..viewer };
+        let (h, _) = panel_harness(view);
+        assert!(h.query_by_label("session session-9 · read-only").is_some(), "a viewer's role, not the lease, is the reason");
+    }
+
+    /// A stale commit's copy action belongs to the owner: it is drawn only for it.
+    #[test]
+    fn the_copy_action_is_the_owners() {
+        let view = PanelView { conflict: true, can_save_copy: true, error: Some("cabinet: stale etag".into()), ..owner_view() };
+        let (mut h, action) = panel_harness(view);
+        assert!(h.query_by_label("cabinet: stale etag").is_some(), "the refusal's reason shows");
+        h.get_by_label("Save a copy…").focus();
+        h.run_steps(1);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert!(action.borrow().save_copy, "the owner can save the room's file as a copy");
+
+        let viewer = PanelView { conflict: true, can_save_copy: false, ..owner_view() };
+        let (h, _) = panel_harness(viewer);
+        assert!(h.query_by_label("Save a copy…").is_none(), "a viewer gets no copy action");
+    }
+
+    /// A remote caret lands where its position is on the page, carries the peer's colour and
+    /// name, and a selection marks the range; the local caret is not in the list.
+    #[test]
+    fn remote_carets_are_placed_and_named() {
+        let mut app = WordApp::new(wordcraft_engine::Session::new(Document::from_text("Hello world")), crate::Services::default());
+        let layout = app.session.layout();
+        let geo = Geometry {
+            rects: vec![egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(612.0, 792.0))],
+            size: egui::vec2(612.0, 792.0),
+            scale: 1.0,
+            cols: 1,
+            bands: vec![(0.0, 792.0)],
+        };
+        let alice = Color32::from_rgb(0x1f, 0x77, 0xb4);
+        let bob = Color32::from_rgb(0xd6, 0x27, 0x28);
+        let marks = vec![
+            CaretMark { client: "alice".into(), color: alice, selection: None, cursor: Some(Pos::body(0, 3)) },
+            CaretMark { client: "bob".into(), color: bob, selection: Some((Pos::body(0, 0), Pos::body(0, 5))), cursor: Some(Pos::body(0, 5)) },
+        ];
+        let shapes = caret_shapes(&layout, &geo, &app.session.doc, &marks);
+        assert_eq!(shapes.len(), 2, "both peers are drawn");
+        assert_eq!(shapes[0].client, "alice");
+        assert_eq!(shapes[0].color, alice);
+        let (top, bottom) = shapes[0].bar.expect("a caret bar");
+        assert!(bottom.y > top.y, "the bar has the line's height");
+        assert_eq!(shapes[0].name_at.expect("a name position").x, top.x + 2.0, "the name sits beside its caret");
+        assert!(shapes[1].selection.iter().any(|rect| rect.width() > 0.0), "bob's selection is marked");
+
+        let empty = caret_shapes(&layout, &geo, &app.session.doc, &[]);
+        assert!(empty.is_empty(), "no peers, no carets");
+    }
 
     /// A restore's line carries what the author needs to judge the loss: the
     /// room's head, the count and the ids of the dropped operations, with the

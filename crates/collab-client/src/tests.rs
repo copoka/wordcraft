@@ -177,7 +177,8 @@ fn a_refused_stale_edit_is_not_resent_after_the_resync() {
     // A lease refusal was never examined, so its operation waits for the retry.
     let op = client.op(OpKind::Primitive, Target::new("body", 1, 0), json!({"op": "insert_text", "text": "y"}));
     let reject = Reject::new(op.op_id, RejectCode::Lease, "another session holds the file");
-    let _ = client.on(ServerMsg::Rejected { reject });
+    let event = client.on(ServerMsg::Rejected { reject });
+    assert!(matches!(event, Event::Lease { ref reason } if reason.contains("another session")), "{event:?}");
     assert_eq!(client.pending().len(), 1, "the reconnect resends it");
 }
 
@@ -221,7 +222,7 @@ fn a_retryable_rejection_keeps_the_history_entry_until_the_resend_is_confirmed()
     // A lease refusal never looked at the undo: it stays queued, and the stack
     // must stay where the server's stack still is until the resend is answered.
     let reject = Reject::new(undo.op_id.clone(), RejectCode::Lease, "another session holds the file");
-    assert!(matches!(client.on(ServerMsg::Rejected { reject }), Event::Resync { .. }));
+    assert!(matches!(client.on(ServerMsg::Rejected { reject }), Event::Lease { .. }));
     assert_eq!(client.history_depth(), (1, 0), "the step is still the newest one");
     assert_eq!(client.pending().len(), 1, "the reconnect resends it");
 

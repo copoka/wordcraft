@@ -483,6 +483,19 @@ fn a_refused_undo_is_an_error_and_a_stale_answer_resyncs() {
 }
 
 #[test]
+fn a_lease_refusal_is_recognised_and_names_the_cabinet_session() {
+    let lease = Reject::new(OpId::new("alice", 1), RejectCode::Lease, "another session holds this document");
+    assert!(crate::lease_refused(&lease), "a Lease refusal is the document's write lease");
+    assert!(!crate::lease_refused(&Reject::new(OpId::new("alice", 1), RejectCode::Stale, "compacted")), "a stale refusal is not");
+
+    let held = crate::lease_of(Some("session-7"), false).expect("a named session");
+    assert_eq!(held, crate::Lease { session: "session-7".into(), held: true });
+    let foreign = crate::lease_of(Some("session-7"), true).expect("a named session");
+    assert!(!foreign.held, "a refused write says another session holds it");
+    assert!(crate::lease_of(None, false).is_none(), "no welcome yet: nothing to show");
+}
+
+#[test]
 fn a_table_undo_reaches_its_author_and_the_peer_like_a_text_undo() {
     for (name, payload) in [
         ("merge_cells", json!({"op": "merge_cells", "rows": [0, 0], "cols": [0, 1]})),

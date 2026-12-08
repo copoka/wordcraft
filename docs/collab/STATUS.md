@@ -5738,6 +5738,33 @@ both sides and tracked insertion/deletion converging.
 **Next.** Accept/reject as an operation and comment replies/thread removal; then `crdt.*` once
 `Texts` exists and the cabinet commit surface (`adapter-increment.md`).
 
+### 5.69 Adapter increment 6: accept/reject and comment threads (2026-12-08, 06:45Z)
+
+Branch `feat/collab-adapter` head `8fb434bb8` (`7f01ab876` + increment 6; +600/−57, 5 files,
+`.github` untouched). Pushed to `copoka/wordcraft`.
+
+- **Resolving a revision is an operation.** `Edit::ResolveRevision { block, revision, accept }`
+  reads the runs where `ins`/`del` is `Some(revision)`: accept drops a deletion's text and clears
+  an insertion's mark, reject does the reverse. It captures the dropped `TextFragment`s and the
+  cleared marks before touching the document and returns `Edit::RestoreRevision`, whose own inverse
+  resolves the same revision again — exact undo/redo, no id minted. Formatting-only revisions are
+  `Unsupported` (tracked formatting not carried yet); no mark in the block is `Stale`. Scoped to the
+  paragraph, so the relay orders it against typing. `DocSession::resolve_revision`.
+- **Replies and threads.** `Edit::InsertReply` (entry + story, no markers; inverse is
+  `RemoveComment` with empty anchors); `Edit::RemoveCommentThread` + `Edit::InsertCommentThread`
+  restore the root, every descendant and the root's markers. `DocSession::{add_reply,
+  remove_comment, remove_comment_thread}`.
+- **Gates (local fallback).** Host `agents` still refuses (`build-host-credentials`): **50 unit +
+  17 conformance passed**; clippy `-D warnings` rc 0; `fmt --all --check` rc 0; `xtask layers`
+  19 crates, no violations. `xtask ci`/`wasm` did **not** run (full workspace, wasm32).
+- **§1 measured blocked.** `storytold/craft-libs` `main` `44c99a2f` has no live-session crate or
+  `trait Session`; `crates/collab` exists only in PR #3897, which is the wire contract, not the
+  session trait. Issue #3235 is open. `seam::Session` stays; delegation is the one-line change when
+  the trait lands.
+
+**PR.** `#7747` head `8fb434bb8`, `mergeable=true`, 0 unresolved threads of 21. **Next.** `crdt.*`
+once `Texts` exists, then the cabinet commit surface and lease (`adapter-increment.md`).
+
 ## 6. Where things live
 
 | Concern | File |

@@ -5618,6 +5618,34 @@ passed**, clippy `-D warnings` rc 0, `fmt --all --check` rc 0, `xtask layers` **
 violations** — on both the merged tree and the published branch. `xtask wasm`/`ci` did **not** run
 (full workspace and wasm32, beyond this 4-core/7 GB machine). PR #7747 takes the increment-2 head.
 
+### 5.65 Review round on the increment-2 inverses (2026-12-08, 01:45Z)
+
+**Head.** `feat/collab-adapter` is `dd9f5f869` over `136031e5e`, one commit, three files
+(`edit.rs`, `ids.rs`, `relay.rs`), +577/−82. PR #7747 is `MERGEABLE`/`CLEAN` with **0 of 21
+review threads unresolved**; each of the twelve CodeRabbit threads of the 00:57Z round is
+answered on the thread with what changed and where the test is.
+
+**What changed, per finding.** Text offsets are the paragraph's stored bytes, the coordinates
+`insert_text`/`delete_range` take, and the insertion inverse ends at the offset the primitive
+returns (typed U+FFFC is filtered); a deletion that would take an inline object is refused until
+the fragment-carrying inverse lands. `RemoveRow`/`RemoveColumn` carry the removed nodes' own ids
+instead of minting new ones, so a replay spends nothing from a replica's slice and the restored
+nodes keep their identities. Both insertions validate every id (distinct, none live) before the
+document or the map changes. A row that would nest tables past `MAX_TABLE_DEPTH` is refused, as
+`insert_block` refuses it. Removing the last row and removing the paragraph a trailing table
+would replace with a blank one are refused: neither has an inverse. Column insert and removal
+require a plain rectangular grid of single-span, unmerged cells, and removal requires empty
+cells of the removed column's width, so the two stay exact inverses. The id walk counts one unit
+per table, as `Path::depth` does. A positional row or column edit is refused as `Stale` when the
+table changed shape after the author's base; text edits stay valid across that change. A column
+edit rebases all rows in one map pass (`IdMap::shift_many`/`remove_many`).
+
+**Tests and gates (local fallback).** `cargo test -p wordcraft-collab-adapter` **33 unit (13
+new) + 8 conformance passed**; clippy `-D warnings` rc 0; `fmt --all --check` rc 0; `xtask
+layers` **19 crates, no violations**. The build host `agents` still refuses
+(`build-host-credentials`), so `xtask ci`/`wasm` did **not** run and the PR stays ungated there.
+No `.github` change, no pin change, no new dependency.
+
 ## 6. Where things live
 
 | Concern | File |

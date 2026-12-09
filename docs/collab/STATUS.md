@@ -1,6 +1,11 @@
 # Real-time collaboration: implementation status
 
-- Date: 2026-11-16 (this page's branch-side measurement is §5.55: the eleven
+- Date: 2026-12-09. The truth branch `collab/integration` is `5e102e2f0`
+  (§5.76): the fork fast-forwarded `0f7b42395 → 5e102e2f0` (2191 commits:
+  adapter increments plus upstream `main` merges), and the gate on that SHA is
+  green. The PR #5834 facts kept below were read on 2026-11-16 and stay as
+  history; that PR is closed as superseded by RFC-0020.
+- Date (history, 2026-11-16): this page's branch-side measurement is §5.55: the eleven
   review threads are answered and the gate on the head is green. The PR facts
   were read at 2026-11-16T16:48Z with `gh pr view 5834 --json
   headRefOid,mergeStateStatus,mergeable,baseRefOid,updatedAt`:
@@ -10,7 +15,9 @@
   `reviewDecision: ""`, `updatedAt` 2026-11-16T16:47:44Z. The 14:25Z reading —
   `headRefOid: 59e1eed7`, `updatedAt` 11:45:32Z — was true before `08f41b43`
   and `803e7341` were pushed (§5.54, §5.55).)
-- Branch: `feature/realtime-collaboration` (fork `copoka/wordcraft`)
+- Branch: `feature/realtime-collaboration` (fork `copoka/wordcraft`) is the
+  journal, docs and adapter source; the code truth is `collab/integration` in
+  the same fork.
 - 2026-11-23: PR #5834 is **closed as superseded by RFC-0020** (§5.60). The
   branch is kept in the fork as the source of the app adapter, the desktop and
   web wiring and the run books; contracts landed in `craft-libs#160`.
@@ -5936,6 +5943,33 @@ headed at the increment itself — `mergeable=true`, `clean`/`unstable`, 0 of 21
 
 **Next.** §1 delegation when `craft-libs#3235` lands; applying the `crdt` journal is `Texts`; the
 human acceptance run from §5.1.
+
+### 5.76 Truth moves to `5e102e2f`: the gated main-merge candidate (2026-12-09, 02:20Z)
+
+The fork branch `collab/integration` fast-forwarded `0f7b42395 → 5e102e2f0` in
+one push; the range is 2191 commits (the adapter steps plus the upstream `main`
+merges), so the truth branch now sits on the candidate whose full gate is green.
+`#7747` is untouched.
+
+- **Gate.** Fork run `48192426574` (`CI`, `workflow_dispatch`) on
+  `5e102e2f05c3346b43cdcbedb22607dd0d12d0d4`: `completed`/`success` at
+  2026-12-09T01:05:27Z (`gate(ubuntu-24.04)` and `Lockfile unchanged`).
+- **Read-back.** After the push `git ls-remote fork refs/heads/collab/integration`
+  answers `5e102e2f05c3346b43cdcbedb22607dd0d12d0d4`; `0f7b42395` is an ancestor
+  (`git merge-base --is-ancestor` exits 0), so the branch moved by fast-forward,
+  not a rewrite.
+- **Drift.** `origin/main` moved to `5eb797f0f`, 38 commits past the candidate's
+  merge base `8893cfe1a`; `git merge-tree --write-tree 5e102e2f origin/main`
+  exits 0 (tree `d5e9308f`), so the next main merge is mechanical and will be
+  gated on the merged head.
+- **`#7747`.** Unchanged: head `781d6e47b`, `mergeable=true`, 0 of 39 threads
+  unresolved; the truth branch carries the adapter code but not the PR branch.
+- **Docs-only change.** No `.github` file is touched by this record; `STATUS.md`
+  and the envoy definition are the only edits.
+
+**Next.** Merge `origin/main` `5eb797f0f` into the truth branch and gate the
+merged head; §1 delegation when `craft-libs#3235` lands; applying the `crdt`
+journal is `Texts`; the human acceptance run from §5.1.
 
 ## 6. Where things live
 

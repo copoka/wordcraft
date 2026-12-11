@@ -305,7 +305,12 @@ belongs with the UI branch and is recorded as an open item rather than claimed h
 1. The shared contract supersedes `seam::Session` once craft-libs #3235 lands (measured above); the
    adapter delegates instead of declaring.
 2. The `crdt.*` passthrough for text once `Texts` exists.
-3. (delivered in increment 7) The cabinet commit surface and the lease behind the seam. What
-   remains is the web/desktop call sites: `DocSession::commit()` on the Commit button and
-   `DocSession::lease()` in the panel, plus a kittest test of the participants panel and the
-   remote carets on the UI branch.
+3. (delivered) The cabinet commit surface and the lease behind the seam, and their app-side call
+   sites. Increment 7 put `Session::commit`/`Session::lease` behind the seam. The app-side
+   counterparts live on the UI branch (`feature/realtime-collaboration`): `Collab::commit` on the
+   Commit button and `Collab::lease` in the participants panel, with the kittest cases that drive
+   them and the remote carets (`docs/collab/STATUS.md` §5.71, §5.72; commit `8018bd3ee`). The four
+   commit/lease conformance cases exercise the adapter's `DocSession::commit`/`lease` directly.
+   Binding the adapter object itself to the panel is the app-side migration, not a separate owe:
+   the adapter's `Session` is synchronous and the app's transport is a queue, so the two meet when
+   the shared contract (§1) replaces the seam. While both lines exist, no second panel is written.

@@ -5971,6 +5971,36 @@ merges), so the truth branch now sits on the candidate whose full gate is green.
 merged head; §1 delegation when `craft-libs#3235` lands; applying the `crdt`
 journal is `Texts`; the human acceptance run from §5.1.
 
+### 5.77 Truth moves to `66ee0559` on the current `origin/main` (2026-12-11, 17:20Z)
+
+`collab/integration` fast-forwarded `5e102e2f0 -> 66ee05590` in one push,
+carrying two main merges: `ff730c373` (`origin/main` `9549751eb`, clean) and
+`66ee0559` (`origin/main` `56d7f3a09`, 215 files; the only conflict was
+`.github/workflows/release.yml`). `Cargo.lock` was regenerated for the moved
+`craft-libs` rev; `cargo metadata --locked` rc 0. `collab/integration-main-candidate`
+moved to `66ee0559` too.
+
+- **Gate (local only).** Fork Actions answer 422 since 2026-12-11 and `agents`
+  still refuses; the run used the `ccwrap` clang-18 + gcc-13 recipe. On the
+  merged tree: `fmt --all --check` rc 0, `xtask layers` rc 0, adapter tests 52
+  unit + 21 conformance passed, adapter `clippy -D warnings` rc 0, `cargo check
+  --workspace --all-targets` rc 0 (274 s). `xtask ci`/`wasm` did not run.
+- **Environment gap, fixed.** `ring` needed `ar`; `harfbuzz-subset-sys` needed
+  the libstdc++-13 C++ headers. Both now come from `/tmp/opencode/gccroot`
+  (`libstdc++-13-dev` deb added to `/tmp/opencode/debs`), with `AR` and
+  `CPLUS_INCLUDE_PATH` set.
+- **Workflow file.** `receive-pack` and the Git Data API both refuse
+  `.github/workflows/*` without `workflow` scope (API: 404 on that path, 200 on
+  an ordinary one), so the push keeps `release.yml` at the truth version. The
+  gated tree with main's version is `77d06cfdf` (`backup/gated-merge-77d06cfdf`);
+  the pushed tree differs from it only in that YAML. Queue item
+  `wordcraft:fork-push-workflow-scope` holds the gap.
+- **`#7747`.** Unchanged: `781d6e47b`, `mergeable=true`, `unstable`, 0 of 39
+  threads unresolved.
+
+**Next.** Section 1 delegation when `craft-libs#3235` lands; applying the
+`crdt` journal is `Texts`; the human acceptance run from §5.1.
+
 ## 6. Where things live
 
 | Concern | File |

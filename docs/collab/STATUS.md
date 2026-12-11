@@ -6028,6 +6028,28 @@ Truth FF `66ee05590 → 12f934742` pushed to `fork/collab/integration` and `-mai
 **Next.** Section 1 delegation when `craft-libs#3235` lands; the human acceptance run from §5.1;
 apply the `crdt` journal to `Texts`.
 
+### 5.79 The socket transport carries the production deny block (2026-12-11, 19:08Z)
+
+`crates/collab-ws/src/lib.rs` was the only production root without
+`#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic,
+clippy::unimplemented, clippy::todo, clippy::unreachable)]`. It had no panic
+paths to remove, so the change is the attribute alone (`bde593693`).
+
+- **Gate (host `agents`).** `fmt --all --check` rc 0;
+  `clippy -p wordcraft-collab-ws --all-targets -D warnings` rc 0;
+  `test -p wordcraft-collab-ws` — 3 integration tests passed (`reconnect`).
+- **Where it landed.** The in-tree `wordcraft-collab-*` stack, `collab-ws`
+  included, exists only on `feature/realtime-collaboration`. The adapter
+  branch `feat/collab-adapter` is adapter-only (`crates/collab-adapter`), and
+  the truth branch `collab/integration` `12f934742` does not carry the stack.
+  The commit is therefore on the journal branch and pushed to
+  `fork/feature/realtime-collaboration`; `#7747` stays untouched.
+- **Scope.** No `.github` file; this record and the envoy definition are the
+  other edits.
+
+**Next.** Unchanged: §1 delegation when `craft-libs#3235` lands; the `crdt`
+journal to `Texts`; the human acceptance run from §5.1.
+
 ## 6. Where things live
 
 | Concern | File |

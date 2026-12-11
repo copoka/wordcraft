@@ -98,6 +98,11 @@ host_session.rs`) is unchanged: `craft-web-host` has no lease field, and adding 
 change in `craft-libs#716`/`#2108`, not a local edit — the panel reads the lease from the session
 the bridge opens.
 
+Confirmed 2026-12-11 (`docs/collab/STATUS.md` §5.78): these app-side call sites and the kittest are
+the delivered counterpart of `DocSession::commit/lease`; the adapter object's own binding stays the
+one-line delegation when the shared contract lands, and its commit/lease already pass four
+conformance cases. No second panel is written while the two lines exist.
+
 
 ## The ninth increment: the live two-client host run (2026-12-08)
 

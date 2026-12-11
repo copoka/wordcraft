@@ -5998,8 +5998,35 @@ moved to `66ee0559` too.
 - **`#7747`.** Unchanged: `781d6e47b`, `mergeable=true`, `unstable`, 0 of 39
   threads unresolved.
 
-**Next.** Section 1 delegation when `craft-libs#3235` lands; applying the
-`crdt` journal is `Texts`; the human acceptance run from §5.1.
+### 5.78 The cabinet seam's app-side call sites are delivered (2026-12-11, 18:45Z)
+
+The `adapter-increment.md` §"What the next increment owes" #3 asked for `DocSession::commit()` on
+the Commit button, `DocSession::lease()` in the panel, and a kittest of the panel and the remote
+carets. It is already delivered on this branch (increment 8, §5.71/§5.72, commit `8018bd3ee`), so
+no second panel was written:
+
+- **Call sites.** `request_commit` → `Collab::commit()` from the Commit button; `panel_view` reads
+  `Collab::lease()` and draws the holder line; `can_commit`/`commit_blocked` gate the button. The
+  web session answers the same shape.
+- **kittest.** `collab::tests` drives names/roles, the keyboard path to Commit, an editor's
+  disabled Commit, the lease line for a foreign holder, the stale-copy action, and the remote-caret
+  geometry (`remote_carets_are_placed_and_named`).
+- **Literal binding.** `DocSession::commit/lease` itself is the one-line delegation when
+  `craft-libs#3235` replaces the seam (adapters.md §eighth increment); that contract is out of
+  scope here, and the adapter's commit/lease already pass four conformance cases.
+- **Plan reconciled.** `adapter-increment.md` item 3 now reads delivered, not owing; the truth
+  line carries the correction.
+- **Drift.** `origin/main` `56d7f3a09 → e780f8d07` (2 commits, packaging/macos) merged into
+  `collab/integration`, merge-tree clean, no lock change.
+
+**Gate (host `agents` answers again, via `remote-build.sh`).** On merged truth head `12f934742`:
+`fmt --all --check` rc 0; adapter **52 unit + 21 conformance passed**; scoped
+`clippy -D warnings` rc 0; `xtask layers` 20 crates, no violations. `xtask ci`/`wasm` did not run.
+Truth FF `66ee05590 → 12f934742` pushed to `fork/collab/integration` and `-main-candidate`;
+`#7747` untouched (`781d6e47b`).
+
+**Next.** Section 1 delegation when `craft-libs#3235` lands; the human acceptance run from §5.1;
+apply the `crdt` journal to `Texts`.
 
 ## 6. Where things live
 

@@ -293,3 +293,25 @@ run from §5.1. New `origin/main` drift keeps the cycle: merge → host gate →
 **Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
 replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
 New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.
+
+### 5.91 `#10081` raised to the craft-agents canon `4c019fab`; new main drift merged (2026-12-12, 19:2xZ)
+
+- **`#10081`.** Branch `chore/app-agents-bb36ef2` moved `e28d84175 → 942887369`: the block records
+  `source=4c019fabad682a1c3e9560eb244a5fb6db2ff6e4 sha256=20a1813e…`, its body is byte-identical to
+  `git show 4c019fab:standards/app-agents.md`, and `## This repository` is untouched. Against
+  `bb36ef2` the delta is one line: rule 4 no longer links `standards/releases.md` (RFC-0105 reverted).
+  The diff from `origin/main` is `AGENTS.md` only — no `.github`. Pushed to the fork; the PR is open,
+  `mergeable=true`, 0 review threads, title and body now name `4c019fab`.
+- **Check.** `scripts/craft-rules.sh check wordcraft` reads `origin/main:AGENTS.md`, so before the
+  merge it still reports `agents=stale(src 5b1a2b19)`. The branch passes the same tests manually: the
+  source commit exists in the canon, is an ancestor of canon `HEAD`, its sha256 matches, the body
+  equals the canon, and `4c019fab` is on craft-contrib `main`.
+- **Drift.** `origin/main` moved `82432aa9b → f1a73fcbb` (4 commits: VML picture validation #10686 and
+  two merges). `merge-tree --write-tree` rc 0; merged into `collab/integration` as `dc4affc2f` with no
+  conflicts; only `crates/validate` changed, `.github` untouched.
+- **Gate (host `agents`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`).** Full `cargo xtask ci`
+  passed 9/9: 7224 tests run, 7224 passed, 8 skipped (`wordcraft-gate-20261212j.log`).
+
+**Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
+replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
+New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.

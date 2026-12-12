@@ -1960,9 +1960,11 @@ fn check_typed_image_refs(pkg: &Package, refs: &[(String, Vec<RefFact>)], acc: &
     for (part, values) in refs {
         let Some(rp) = pkg.rels.iter().find(|r| r.name.eq_ignore_ascii_case(&rels_part_name(part))) else { continue };
         let by_id = package::relationship_bindings(rp);
-        let mut reported: HashSet<(&str, &str)> = HashSet::new();
+        // `vml` is part of the key: a VML `r:id` is exempt from the external-target finding, so it
+        // must not suppress a non-VML reference to the same relationship ID.
+        let mut reported: HashSet<(&str, &str, bool)> = HashSet::new();
         for r in values.iter().filter(|r| r.image) {
-            if !reported.insert((r.attr.as_str(), r.value.as_str())) {
+            if !reported.insert((r.attr.as_str(), r.value.as_str(), r.vml)) {
                 continue;
             }
             let Resolution::One(rel) = by_id.resolve(r.value.as_str()) else { continue };
@@ -2000,10 +2002,11 @@ fn check_typed_image_refs(pkg: &Package, refs: &[(String, Vec<RefFact>)], acc: &
                         }
                     }
                 }
-            } else if r.attr != "link" {
-                // `r:embed` (and `v:imagedata`'s `r:id`) name an embedded image and must resolve to
-                // a part inside the package; only `r:link` may legitimately point at an external
-                // resource (H4).
+            } else if r.attr != "link" && !(r.vml && r.attr == "id") {
+                // `a:blip`'s `r:embed` names an embedded image and must resolve to a part inside
+                // the package; only `r:link` may legitimately point at an external resource (H4).
+                // A VML `v:imagedata` carries its image in `r:id`, which is how a linked picture
+                // names its external image relationship, so it may be external too (#10686).
                 acc.add_proven(
                     &REL_TYPED,
                     Some(part.clone()),
@@ -9915,7 +9918,7 @@ mod round6_tests {
                 if kind == "image" {
                     check_typed_image_refs(
                         &pkg,
-                        &[("word/document.xml".into(), vec![RefFact { attr: "embed".into(), value: "vendor".into(), image: true }])],
+                        &[("word/document.xml".into(), vec![RefFact { attr: "embed".into(), value: "vendor".into(), image: true, vml: false }])],
                         &mut acc,
                     );
                 } else {

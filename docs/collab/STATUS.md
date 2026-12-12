@@ -275,3 +275,21 @@ clean: no local `cargo` runs, gates go to `agents`.
 **Next.** Unchanged on the wordcraft line: the human push of `feat/collab-adapter-contract-pr` with
 `workflow` scope replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance
 run from §5.1. New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.
+
+### 5.90 `origin/main` `82432aa9b` merged; full gate 9/9 at `288701388` (2026-12-12, 17:5xZ)
+
+- **Drift.** `origin/main` moved `8d1689a1a → 82432aa9b` (11 commits: validate altChunk and
+  password paths, #10682/#10685/#10693/#10695/#10711). `merge-tree --write-tree` rc 0; merged into
+  `collab/integration` as `288701388` with no conflicts. Upstream `main` carries no `docs/collab`,
+  so every record and the whole `crates/collab-adapter` line stayed; this merge changes no `.github`
+  file.
+- **Gate (host `agents`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`).** Full `cargo xtask ci`
+  passed 9/9 (fmt, clippy, test, i18n-report, language, doctest, assets, layers, wasm): 7222 tests
+  passed, 8 skipped (`wordcraft-gate-20261212i.log`).
+- **State.** Truth pushed to fork `collab/integration` as a fast-forward `89b655f97…288701388`
+  (docs-only STATUS commit on top, no new gate). Pins stay `bd573ed6`; `#7747` head `781d6e47b`,
+  `#10081` and `craft-libs#8139`/`#8201` are untouched.
+
+**Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
+replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
+New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.

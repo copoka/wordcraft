@@ -223,3 +223,24 @@ not on the critical path — the pin already carries the contract. Still open: t
 `feat/collab-adapter-contract-pr` with `workflow` scope (platform `wordcraft:fork-push-workflow-scope`)
 replaces `#7747`; the re-pin after the merge; the acceptance run from §5.1. New `origin/main` drift
 keeps the cycle: merge → host gate → push to the fork truth.
+
+### 5.88 Local `upstream/target` removed; disk back to 18 GB free (2026-12-12, 14:59Z)
+
+- **Why.** The local root filesystem was at 99% (951 MB free). The local machine does not compile:
+  gates and `target/` live on host `agents`, and `remote-build.sh` rsyncs `upstream/` without
+  `target/`, so the local tree was stale build state only.
+- **Precondition.** `pgrep -a cargo` and `pgrep -a rustc` were empty — no live local build;
+  `target/` held `debug`, `wasm32-unknown-unknown`, `wasm-bindgen`, `tmp` and `CACHEDIR.TAG`.
+- **Action.** `rm -rf upstream/target` (17 GB). `df -h /`: 91 G used / 951 M free → 75 G used /
+  18 G free (81%). `upstream/` is now 349 MB.
+- **Left alone.** Other projects keep their targets: photocraft 9.0 G, gridcraft 1.1 G, deckcraft
+  164 M, pdfcraft 12 M. They are not ours to delete; noted for the chair's cleanup queue.
+- **No code or config change.** `.github`, the `craft-live` pin `bd573ed6`, `#7747` head
+  `781d6e47b`, `#10081` and `craft-libs#8139` are untouched; docs-only change on the contract line.
+- **Fallback side effect.** A local fallback gate now needs a fresh `target/`; with 18 GB free it can
+  rebuild incrementally if `agents` is down, but `xtask ci`/`wasm` remain host-only.
+
+**Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
+replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
+New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth. Local disk stays
+clean: no local `cargo` runs, gates go to `agents`.

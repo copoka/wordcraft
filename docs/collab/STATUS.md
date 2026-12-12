@@ -133,3 +133,31 @@ new PR. Then `Texts` for the `crdt.*` body, and the human acceptance run from §
 **Next.** A human push of `feat/collab-adapter-contract-pr` with `workflow` scope, then the PR
 replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit when it lands; apply the `crdt`
 journal in `Texts`; the human acceptance run from §5.1.
+
+### 5.85 The `crdt.*` journal runs through `craft_live::Texts` on the contract line (2026-12-12, 08:06Z)
+
+- **What moved.** The contract's lock-free half no longer passes opaque bytes. `crates/collab-adapter/src/texts.rs`
+  adds `TextStore`, the adapter's `craft_live::Texts` replica over the shared `RgaEngine`, and a
+  `TextUpdate` = `(TextId, TextOp)` codec (`encode_text_update`/`decode_text_update`). `Body::Crdt`
+  is decoded into a `TextOp`, merged into the replica, and only then sequenced; `submit_text`,
+  `sync_texts`, `create_text`/`text`/`text_state` are the contract surface.
+- **Repeat and order.** The engine's merge is commutative, and `TextStore` records the operations it
+  merged, so replaying the journal leaves `TextState` byte-identical, not appended. The document
+  half and all inverses are unchanged (`edit`, `ids`, `session`, `relay`, `seam` untouched).
+- **Tests.** 79 unit (five in `texts.rs`, two new contract cases) and 25 conformance; the new case
+  `a_text_op_crosses_the_shared_contract_and_a_repeat_does_not_move_the_text` submits two inserts
+  through two `ContractSession`s, both replicas read `hi`, and replaying the journal backwards and
+  twice does not move text or state.
+- **Gate (host `agents`, full `cargo xtask ci`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`).**
+  9/9 — fmt, clippy, test (7203), i18n-report, language, doctest, assets, layers, wasm
+  (`wordcraft-gate-20261212e.log`; `target/debug/incremental` was cleared first to free space).
+- **Branch.** `ddf4bc2c1` (the code commit under this record) on `feat/collab-adapter-contract`,
+  fast-forwarded to `fork`; the docs record rides on top. `.github` and the `craft-live` pin
+  `bd573ed6` are untouched; `#7747` head `781d6e47b` is not rewritten; `#10081` and
+  `craft-libs#8139` are unchanged.
+
+**Next.** The `crdt` merge owes nothing on this line: the lock-free half now applies its journal
+through `Texts`. Still open: the human push of `feat/collab-adapter-contract-pr` with `workflow`
+scope (platform `wordcraft:fork-push-workflow-scope`) replaces `#7747`; re-pin `craft-live` to the
+`#8139` merge commit when it lands; the human acceptance run from §5.1. New `origin/main` drift
+keeps the cycle: merge → host gate → push to the fork truth.

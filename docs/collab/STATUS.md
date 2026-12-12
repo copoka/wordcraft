@@ -116,9 +116,9 @@ new PR. Then `Texts` for the `crdt.*` body, and the human acceptance run from §
   are trait shapes (no tail/author/commit/lease, separate presence, refusal names).
 - **Tests.** 74 unit (seven in `contract.rs`) and 24 conformance cases.
 - **Gates (host `agents`, full `cargo xtask ci`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`).**
-  9/9 on the fork-line head (`wordcraft-gate-20261212c.log`) and 9/9 on the clean PR head
-  (`f4703905e`, `wordcraft-gate-20261212d.log`): fmt, clippy, test (7197), i18n-report, language,
-  doctest, assets, layers, wasm.
+  9/9 on the fork-line code (the docs-only delta after that run is not code; `wordcraft-gate-20261212c.log`)
+  and 9/9 on the clean PR head (`f4703905e`, `wordcraft-gate-20261212d.log`): fmt, clippy, test
+  (7197), i18n-report, language, doctest, assets, layers, wasm.
 - **Clean PR branch is blocked on push, not on code.** A branch cut from `origin/main`
   `286aa1442` plus the adapter stack carries no `.github` change and its diff is 14 files; the
   fork's credential rejects it because adding the upstream workflow files needs `workflow` scope

@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use wordcraft_collab_adapter::contract::ContractSession;
 use wordcraft_collab_adapter::edit::{Edit, EditError, FormatPatch};
 use wordcraft_collab_adapter::ids::{BlockId, IdMap, block_node_paths};
 use wordcraft_collab_adapter::relay::MockRelay;
@@ -770,4 +771,22 @@ fn a_session_that_lost_the_lease_cannot_write_or_commit() {
     let committed = bob.commit().expect("the session that holds the lease commits");
     assert_eq!(committed.version, 2);
     assert_eq!(relay.head(), 1, "the refused writer sequenced nothing");
+}
+
+/// §1 delegation: the same edit, submitted through the shared `craft-live` contract, reaches the
+/// document primitives and converges with a peer that speaks the internal seam.
+#[test]
+fn an_edit_crosses_the_shared_contract_to_the_other_replica() {
+    let base = document(&["one", "two"]);
+    let relay = MockRelay::new(base.clone());
+    let ann = ContractSession::new(attach(&relay, "ann", Role::Editor, &base), "doc");
+    let mut bob = attach(&relay, "bob", Role::Editor, &base);
+    let second = bob.ids.id_at(1).expect("the second paragraph");
+
+    ann.submit_edit(Edit::InsertText { block: second, at: 3, text: "!".into() }).expect("the contract sequences the edit");
+    bob.sync().expect("the peer applies the sequenced edit");
+
+    assert_eq!(ann.with_session(|session| body_text(&session.doc)), vec!["one".to_owned(), "two!".to_owned()]);
+    assert_eq!(body_text(&bob.doc), vec!["one".to_owned(), "two!".to_owned()]);
+    assert_eq!(ann.with_session(|session| session.version()), 1);
 }

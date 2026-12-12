@@ -74,3 +74,31 @@ journal to `Texts`; the human acceptance run from §5.1.
 **Next.** Unchanged: §1 delegation when `craft-libs#3235` lands; the `crdt`
 journal to `Texts`; the human acceptance run from §5.1. New `origin/main`
 drift takes the same cycle: merge → host gate → push to the fork.
+
+### 5.83 `craft-live` is pinned and the §1 delegation is behind the shared contract (2026-12-12, 05:2xZ)
+
+- **Contract pin.** `craft-live` from storytold/craft-libs#8139 (head `bd573ed6`, MERGEABLE) is
+  pinned in the workspace manifest to `copoka/craft-libs` `feat/live-session-contracts` by the
+  ADR-0016 §3 fork rule, with the house-rule-10 exception written down in
+  `docs/collab/adapter-increment.md`. `Cargo.lock` adds one package.
+- **§1 delegation.** `crates/collab-adapter/src/contract.rs` adds `ContractSession`, a thin
+  `craft_live::Session` over an already joined `DocSession`: `submit` hands the app's `Edit` to
+  the replica, `join` reports that replica's session/peer/replica, and `acquire`/`refresh`/
+  `release`/`leave` keep a scope table on the wrapper. The document half, every inverse and the
+  existing cases are unchanged. The form gaps (no `receive`/tail, no author, no commit/lease,
+  presence separate, opaque body versus typed `Edit`, refusal mapping) are recorded there and in
+  `adapter-increment.md`; the seam stays the internal compatibility layer.
+- **Tests.** 57 unit (five new in `contract.rs`) and 22 conformance (one new,
+  `an_edit_crosses_the_shared_contract_to_the_other_replica`), all green.
+- **Gate (host `agents`).** Full `cargo xtask ci` with `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR` and
+  `umask 022`: all 9 steps passed — fmt, clippy, test, i18n-report, language, doctest, assets,
+  layers, wasm (log `.craft/logs/wordcraft-gate-20261212b.log`).
+- **Branch.** The work is `feat/collab-adapter-contract`, cut from truth `8b4fc5c1d` (adapter
+  through increment 7 + `origin/main` `286aa1442`), pushed to `fork`. `#7747` is untouched: head
+  `781d6e47b`, `mergeable=true`, `unstable`, 0 of 39 unresolved; moving that ref is a separate
+  decision, so the contract line is a sibling branch rather than a rewrite.
+
+**Next.** Re-pin `craft-live` to the merge commit when #8139 lands (its own change). Carry
+increments 8–11 onto the contract line and decide whether #7747 is rebuilt on it or replaced by a
+new PR. Then `Texts` for the `crdt.*` body, and the human acceptance run from §5.1. New
+`origin/main` drift keeps the same cycle: merge → host gate → push to the fork truth.

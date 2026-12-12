@@ -314,3 +314,45 @@ belongs with the UI branch and is recorded as an open item rather than claimed h
    Binding the adapter object itself to the panel is the app-side migration, not a separate owe:
    the adapter's `Session` is synchronous and the app's transport is a queue, so the two meet when
    the shared contract (§1) replaces the seam. While both lines exist, no second panel is written.
+
+## The contract increment: `craft-live` and the §1 delegation (2026-12-12)
+
+The shared live-session contract exists: storytold/craft-libs#8139 (`craft-live`, head
+`bd573ed6`) carries the session, presence, invites, conversation and `Texts` traits with an
+in-process `MockHub`. The merge is not on the critical path (ADR-0027), so the crate is pinned by
+the ADR-0016 §3 fork rule in the workspace manifest:
+
+```toml
+craft-live = { git = "https://github.com/copoka/craft-libs", rev = "bd573ed6ab04b057d404bc99ec2ea3a67c9ec2da", version = "0.1.0" }
+```
+
+That revision is `copoka/craft-libs` `feat/live-session-contracts`; it is the documented
+house-rule-10 exception while #8139 is open. Re-pinning to the merge commit is its own change once
+the PR lands, not part of this increment.
+
+`crates/collab-adapter/src/contract.rs` is the §1 delegation: `ContractSession` implements
+`craft_live::Session` over an already joined `DocSession`. `submit` hands the app's `Edit` to the
+replica's own `submit`, so the document half (`edit`, `ids`, `session`), every inverse and all
+existing cases are unchanged. `join` reports the session, peer and replica the replica already
+has; `acquire`/`refresh`/`release`/`leave` keep a scope table on the wrapper; a viewer is refused
+`ReadOnly` and a command without its scope is `LockRequired`.
+
+The forms do not line up one for one, so the seam stays the internal compatibility layer:
+
+- the contract's `Body` carries opaque bytes and `Edit` has no wire form on this line — the
+  wrapper queues the edit and sends a token, which is honest for an in-process backend but not a
+  wire format;
+- `craft_live::Session` has no `receive`/tail call, no author per entry, and no commit or lease;
+  those stay on `seam::Session` and `DocSession`; `join` answers an empty tail;
+- presence is a separate contract trait and stays with the app's panel; `leave` drops local
+  scope locks only;
+- `Owner` maps to `Edit` (commit policy stays adapter-side) and the contract's `Comment` maps to
+  the adapter's `Editor` until a finer gate exists;
+- `Stale`, `Gone`, `Lease`, `Unsupported`, `BadRequest`, `NoReplica` and `Resync` have no contract
+  counterpart and arrive as `SessionError::Invalid` with the adapter code in words;
+- the `crdt.*` body is refused by name until `Texts` is wired.
+
+The cases: 57 unit tests (five in `contract.rs`) and 22 conformance tests, the new one
+`an_edit_crosses_the_shared_contract_to_the_other_replica` submitting through `craft_live::Session`
+and converging with a peer on the internal seam. `fmt`, `clippy -D warnings` and the full
+`cargo xtask ci` gate ran on the build host.

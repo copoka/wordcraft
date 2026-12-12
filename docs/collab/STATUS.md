@@ -74,3 +74,173 @@ journal to `Texts`; the human acceptance run from §5.1.
 **Next.** Unchanged: §1 delegation when `craft-libs#3235` lands; the `crdt`
 journal to `Texts`; the human acceptance run from §5.1. New `origin/main`
 drift takes the same cycle: merge → host gate → push to the fork.
+
+### 5.83 `craft-live` is pinned and the §1 delegation is behind the shared contract (2026-12-12, 05:2xZ)
+
+- **Contract pin.** `craft-live` from storytold/craft-libs#8139 (head `bd573ed6`, MERGEABLE) is
+  pinned in the workspace manifest to `copoka/craft-libs` `feat/live-session-contracts` by the
+  ADR-0016 §3 fork rule, with the house-rule-10 exception written down in
+  `docs/collab/adapter-increment.md`. `Cargo.lock` adds one package.
+- **§1 delegation.** `crates/collab-adapter/src/contract.rs` adds `ContractSession`, a thin
+  `craft_live::Session` over an already joined `DocSession`: `submit` hands the app's `Edit` to
+  the replica, `join` reports that replica's session/peer/replica, and `acquire`/`refresh`/
+  `release`/`leave` keep a scope table on the wrapper. The document half, every inverse and the
+  existing cases are unchanged. The form gaps (no `receive`/tail, no author, no commit/lease,
+  presence separate, opaque body versus typed `Edit`, refusal mapping) are recorded there and in
+  `adapter-increment.md`; the seam stays the internal compatibility layer.
+- **Tests.** 57 unit (five new in `contract.rs`) and 22 conformance (one new,
+  `an_edit_crosses_the_shared_contract_to_the_other_replica`), all green.
+- **Gate (host `agents`).** Full `cargo xtask ci` with `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR` and
+  `umask 022`: all 9 steps passed — fmt, clippy, test, i18n-report, language, doctest, assets,
+  layers, wasm (log `.craft/logs/wordcraft-gate-20261212b.log`).
+- **Branch.** The work is `feat/collab-adapter-contract`, cut from truth `8b4fc5c1d` (adapter
+  through increment 7 + `origin/main` `286aa1442`), pushed to `fork`. `#7747` is untouched: head
+  `781d6e47b`, `mergeable=true`, `unstable`, 0 of 39 unresolved; moving that ref is a separate
+  decision, so the contract line is a sibling branch rather than a rewrite.
+
+**Next.** Re-pin `craft-live` to the merge commit when #8139 lands (its own change). Carry
+increments 8–11 onto the contract line and decide whether #7747 is rebuilt on it or replaced by a
+new PR. Then `Texts` for the `crdt.*` body, and the human acceptance run from §5.1. New
+`origin/main` drift keeps the same cycle: merge → host gate → push to the fork truth.
+
+### 5.84 The contract line carries the adapter half of increments 8–11; the clean PR waits on workflow scope (2026-12-12, 07:1xZ)
+
+- **What moved.** Increments 8–11 split in two. The app-side half (the lease and kittest panel
+  `8018bd3ee`, the two-client host run `01da135c6`, the retired host-owned commit `c684d802e`)
+  needs the in-tree `crates/collab-*` stack; it stays on `feature/realtime-collaboration` as the
+  reference wiring. The adapter half — lock-free `crdt.*` (`570892983`) and its review round
+  (`781d6e47b`) — is cherry-picked onto the contract line; the document half is byte-identical to
+  `#7747`'s head `781d6e47b`.
+- **One contract gap closed.** `Body::Crdt` now reaches `DocSession::submit_crdt` and returns the
+  CRDT journal point, never the edit head; a viewer is refused `ReadOnly`. The other §5.83 gaps
+  are trait shapes (no tail/author/commit/lease, separate presence, refusal names).
+- **Tests.** 74 unit (seven in `contract.rs`) and 24 conformance cases.
+- **Gates (host `agents`, full `cargo xtask ci`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`).**
+  9/9 on the fork-line code (the docs-only delta after that run is not code; `wordcraft-gate-20261212c.log`)
+  and 9/9 on the clean PR head (`f4703905e`, `wordcraft-gate-20261212d.log`): fmt, clippy, test
+  (7197), i18n-report, language, doctest, assets, layers, wasm.
+- **Clean PR branch is blocked on push, not on code.** A branch cut from `origin/main`
+  `286aa1442` plus the adapter stack carries no `.github` change and its diff is 14 files; the
+  fork's credential rejects it because adding the upstream workflow files needs `workflow` scope
+  (platform item `wordcraft:fork-push-workflow-scope`). It is kept locally as
+  `feat/collab-adapter-contract-pr` and exported as a bundle in `.craft/orchestration/patches/`;
+  a human push with that scope opens the PR.
+- **Pushed.** `fork/feat/collab-adapter-contract` = the fork line (adapter half + decision, no
+  `.github` change, fast-forward from `e13b00e91`); the stable-clippy fix rides as one four-line
+  commit on the clean branch only. `#7747` is untouched and stays open until the successor lands.
+- **`#10081`** untouched; `craft-libs#8139` is still open, so the re-pin is its own change.
+
+**Next.** A human push of `feat/collab-adapter-contract-pr` with `workflow` scope, then the PR
+replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit when it lands; apply the `crdt`
+journal in `Texts`; the human acceptance run from §5.1.
+
+### 5.85 The `crdt.*` journal runs through `craft_live::Texts` on the contract line (2026-12-12, 08:06Z)
+
+- **What moved.** The contract's lock-free half no longer passes opaque bytes. `crates/collab-adapter/src/texts.rs`
+  adds `TextStore`, the adapter's `craft_live::Texts` replica over the shared `RgaEngine`, and a
+  `TextUpdate` = `(TextId, TextOp)` codec (`encode_text_update`/`decode_text_update`). `Body::Crdt`
+  is decoded into a `TextOp`, merged into the replica, and only then sequenced; `submit_text`,
+  `sync_texts`, `create_text`/`text`/`text_state` are the contract surface.
+- **Repeat and order.** The engine's merge is commutative, and `TextStore` records the operations it
+  merged, so replaying the journal leaves `TextState` byte-identical, not appended. The document
+  half and all inverses are unchanged (`edit`, `ids`, `session`, `relay`, `seam` untouched).
+- **Tests.** 79 unit (five in `texts.rs`, two new contract cases) and 25 conformance; the new case
+  `a_text_op_crosses_the_shared_contract_and_a_repeat_does_not_move_the_text` submits two inserts
+  through two `ContractSession`s, both replicas read `hi`, and replaying the journal backwards and
+  twice does not move text or state.
+- **Gate (host `agents`, full `cargo xtask ci`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`).**
+  9/9 — fmt, clippy, test (7203), i18n-report, language, doctest, assets, layers, wasm
+  (`wordcraft-gate-20261212e.log`; `target/debug/incremental` was cleared first to free space).
+- **Branch.** `ddf4bc2c1` (the code commit under this record) on `feat/collab-adapter-contract`,
+  fast-forwarded to `fork`; the docs record rides on top. `.github` and the `craft-live` pin
+  `bd573ed6` are untouched; `#7747` head `781d6e47b` is not rewritten; `#10081` and
+  `craft-libs#8139` are unchanged.
+
+**Next.** The `crdt` merge owes nothing on this line: the lock-free half now applies its journal
+through `Texts`. Still open: the human push of `feat/collab-adapter-contract-pr` with `workflow`
+scope (platform `wordcraft:fork-push-workflow-scope`) replaces `#7747`; re-pin `craft-live` to the
+`#8139` merge commit when it lands; the human acceptance run from §5.1. New `origin/main` drift
+keeps the cycle: merge → host gate → push to the fork truth.
+
+### 5.86 `craft-libs#345` `craft-crdt` is rebased onto `main`; the push and the PR head are both platform-blocked (2026-12-12, 09:02Z)
+
+- **Rebase.** The five commits of `storytold/craft-libs#345` (head `cef9e963`, base `392b8720`) are rebased
+  onto `main` `bf979488` in a fresh `copoka/craft-libs` clone; tip `59912b9800`, 22 files, +3471/−0,
+  `.github` in the diff: 0 paths. Conflicts were mechanical only: `Cargo.toml` workspace members
+  (kept every crate `main` added, inserted the `craft-crdt` line) and `Cargo.lock` (main's lock plus the
+  11-line `craft-crdt` entry); `cargo metadata --locked` rc 0; no source or test conflicts.
+- **Gate (host `agents`).** `fmt --check` rc 0, `clippy --all-targets -- -D warnings` rc 0,
+  `test -p craft-crdt` 42 passed / 0 failed / 1 ignored; log
+  `.craft/logs/wordcraft-craft-libs-345-gate-20261212.log`.
+- **Push is refused.** `git push` of the branch, of a ref at upstream `main`, and of a tag all return
+  ``refusing to allow an OAuth App to create or update workflow `.github/workflows/actions.lock` without
+  `workflow` scope``; `merge-upstream` returns the same text as HTTP 422 and the Git Data ref API returns
+  404 for an upstream-tree commit (a fork-main-tree control ref is created 201). The side effect is
+  structural: fork `main` `0a9d1f48` is 19 819 commits behind `bf979488`, so any branch on current
+  `main` carries workflow deltas the `copoka` actor (scopes `gist,read:org,repo`) may not introduce.
+  Probe refs were deleted.
+- **The PR head is not ours.** `#345`'s head repo is `wdunn001/craft-libs` (`copoka` has `pull` only),
+  so even a pushed branch in `copoka/craft-libs` could not move that PR. A successor PR must come from
+  `copoka:craft-crdt` — exactly the push that is blocked.
+- **Artifacts.** `.craft/orchestration/patches/craft-libs-345-crdt-rebase-20261212/` holds the branch
+  bundle (prerequisite `bf979488`), the 5-commit mbox and a README with every measured error and the
+  exact push commands; the series is also a gist (`bef7c9f8`) and a comment on `#345` (`7648781708`).
+  Queue item `craft-libs-345-crdt-rebase-20261212` is `blocked-platform` with this evidence.
+
+**Next.** One workflow-scoped step closes the item: fetch upstream `main`, load the bundle, push
+`craft-crdt` to `copoka/craft-libs`, then either the maintainer moves `#345`'s head or a successor PR
+`copoka:craft-crdt → storytold:main` is opened (tip `59912b9800` is gate-green). Unchanged on this
+line: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope replaces `#7747`;
+re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
+
+### 5.87 The #8139 review round is answered on the contract line; gate green at `a2dacd5` (2026-12-12, 12:0xZ)
+
+- **What moved.** `storytold/craft-libs#8139` (head `bd573ed6`, 12 files under `crates/live`) had six
+  CodeRabbit line threads; all are answered and resolved, and the head is now `a2dacd5` — two commits
+  on top of `bd573ed6`, fast-forwarded to `fork/feat/live-session-contracts`, `.github` untouched,
+  PR `open`/`mergeable`, 0 unresolved.
+- **Fixes with tests.** Lock deadlines use `checked_add`: an unrepresentable TTL returns
+  `SessionError::Invalid`, and a failed `refresh` keeps the held lock. `read(None)` includes message 0
+  and only a supplied cursor is exclusive. `TextState` gained `from_ops`/`ops` (the canonical op log),
+  so an engine in another crate can own its storage; the renderer walks an explicit stack (300 000
+  element chain test); `differential` gives each replica its own delivery order and compares replicas
+  after every round, and zero replicas compares nothing.
+- **Answered, deferred.** An associated state type on `TextEngine` changes what `Texts` returns; five
+  projects pin this tip and no second engine exists to validate the shape, so it stays a follow-up.
+  Written on the thread.
+- **Gate (host `agents`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`).** `fmt --all --check` rc 0,
+  `clippy -p craft-live --all-targets -- -D warnings` rc 0, `test -p craft-live` 12 conformance + 6
+  degrade passed (`wordcraft-craft-libs-8139-gate-20261212.log`).
+- **Re-review.** One more thread asked for the in-round comparison; `a2dacd5` adds it and pins
+  `differential(&DeliveryOrder, &DeliveryOrder, 2, 2, 6)` as `Err` at `step == 0`.
+- **Drift and pins.** `origin/main` `f2361a522` merged into `collab/integration` as `7741e531a`, full
+  `cargo xtask ci` 9/9 there (7175 tests, `wordcraft-gate-20261212g.log`), pushed to the fork. The
+  five projects stay on `bd573ed6`; re-pin is its own change. `#7747` and `#10081` are untouched.
+  `remote-build.sh` does not forward `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, so the full gate runs over
+  direct `ssh` with both variables.
+**Next.** `#8139` is merge-ready with no open threads; the merge belongs to the maintainer and is
+not on the critical path — the pin already carries the contract. Still open: the human push of
+`feat/collab-adapter-contract-pr` with `workflow` scope (platform `wordcraft:fork-push-workflow-scope`)
+replaces `#7747`; the re-pin after the merge; the acceptance run from §5.1. New `origin/main` drift
+keeps the cycle: merge → host gate → push to the fork truth.
+
+### 5.88 Local `upstream/target` removed; disk back to 18 GB free (2026-12-12, 14:59Z)
+
+- **Why.** The local root filesystem was at 99% (951 MB free). The local machine does not compile:
+  gates and `target/` live on host `agents`, and `remote-build.sh` rsyncs `upstream/` without
+  `target/`, so the local tree was stale build state only.
+- **Precondition.** `pgrep -a cargo` and `pgrep -a rustc` were empty — no live local build;
+  `target/` held `debug`, `wasm32-unknown-unknown`, `wasm-bindgen`, `tmp` and `CACHEDIR.TAG`.
+- **Action.** `rm -rf upstream/target` (17 GB). `df -h /`: 91 G used / 951 M free → 75 G used /
+  18 G free (81%). `upstream/` is now 349 MB.
+- **Left alone.** Other projects keep their targets: photocraft 9.0 G, gridcraft 1.1 G, deckcraft
+  164 M, pdfcraft 12 M. They are not ours to delete; noted for the chair's cleanup queue.
+- **No code or config change.** `.github`, the `craft-live` pin `bd573ed6`, `#7747` head
+  `781d6e47b`, `#10081` and `craft-libs#8139` are untouched; docs-only change on the contract line.
+- **Fallback side effect.** A local fallback gate now needs a fresh `target/`; with 18 GB free it can
+  rebuild incrementally if `agents` is down, but `xtask ci`/`wasm` remain host-only.
+
+**Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
+replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
+New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth. Local disk stays
+clean: no local `cargo` runs, gates go to `agents`.

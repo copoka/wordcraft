@@ -298,7 +298,10 @@ impl LiveSession for ContractSession {
                 let version = self.with_session(|inner| inner.submit(edit)).map_err(map_refusal)?;
                 Ok(Sequence(version))
             }
-            Body::Crdt { .. } => Err(SessionError::Invalid("crdt text is not behind the adapter yet; it owes Texts".to_owned())),
+            Body::Crdt { payload, .. } => {
+                let version = self.with_session(|inner| inner.submit_crdt(payload)).map_err(map_refusal)?;
+                Ok(Sequence(version))
+            }
             Body::Frame(_) => Err(SessionError::Invalid("the adapter carries no opaque frames".to_owned())),
         }
     }
@@ -389,5 +392,25 @@ mod tests {
         contract.submit_edit(Edit::InsertText { block, at: 5, text: " world".into() }).expect("the contract sequences the edit");
         assert_eq!(contract.with_session(|session| session.text()), "hello world");
         assert_eq!(contract.with_session(|session| session.version()), 1);
+    }
+
+    #[test]
+    fn a_crdt_body_reaches_the_replica_journal_without_touching_the_edit_head() {
+        let contract = ContractSession::new(replica("ann", Role::Editor), "doc");
+        let document = DocumentId::new("doc");
+        let sequence = contract
+            .submit(&document, contract.session_id(), Body::Crdt { kind: "grow-only-set".into(), payload: 7u32.to_le_bytes().to_vec() })
+            .expect("the contract carries the shared layer's bytes");
+        assert_eq!(sequence, craft_live::Sequence(1));
+        assert_eq!(contract.with_session(|session| session.version()), 0, "a crdt update does not move the edit head");
+    }
+
+    #[test]
+    fn a_viewer_cannot_submit_a_crdt_body() {
+        let contract = ContractSession::new(replica("vic", Role::Viewer), "doc");
+        let refused = contract
+            .submit(&DocumentId::new("doc"), contract.session_id(), Body::Crdt { kind: "grow-only-set".into(), payload: 7u32.to_le_bytes().to_vec() })
+            .expect_err("a viewer does not write");
+        assert_eq!(refused, SessionError::ReadOnly);
     }
 }

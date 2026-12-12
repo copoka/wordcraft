@@ -408,9 +408,38 @@ The forms do not line up one for one, so the seam stays the internal compatibili
   the adapter's `Editor` until a finer gate exists;
 - `Stale`, `Gone`, `Lease`, `Unsupported`, `BadRequest`, `NoReplica` and `Resync` have no contract
   counterpart and arrive as `SessionError::Invalid` with the adapter code in words;
-- the `crdt.*` body is refused by name until `Texts` is wired.
+- the `crdt.*` body now reaches the replica's own journal through `DocSession::submit_crdt`
+  (a viewer is refused `ReadOnly`, a writer without the lease `Lease`); applying the journal is
+  still `Texts`, and `join`'s tail stays empty because the contract has no tail call.
 
 The cases: 57 unit tests (five in `contract.rs`) and 22 conformance tests, the new one
 `an_edit_crosses_the_shared_contract_to_the_other_replica` submitting through `craft_live::Session`
 and converging with a peer on the internal seam. `fmt`, `clippy -D warnings` and the full
 `cargo xtask ci` gate ran on the build host.
+
+## The contract line carries the adapter half of increments 8–11; `#7747` is replaced (2026-12-12)
+
+`docs/collab/STATUS.md` §5.71–§5.75 numbers four increments after the seventh. They split in two:
+
+- the app-side half of 8, 9 and 10 — the lease on the app sessions and the kittest panel
+  (`8018bd3ee`), the two-client host run with the snapshot/caret fixes (`01da135c6`), and the
+  retirement of the host-owned commit path (`c684d802e`, ADR WC-0011) — needs the in-tree
+  `crates/collab-*` stack and the UI branch's transport. The shared-contract path replaces that
+  stack, so those commits stay on `feature/realtime-collaboration` as the reference wiring; they
+  are not copied onto the adapter-only line, and the panel is not written twice.
+- the adapter half — lock-free `crdt.*` (`570892983`, the eighth increment in this document) and
+  its review round (`781d6e47b`) — is carried onto `feat/collab-adapter-contract` by cherry-pick.
+  After the two picks the document half (`ids`, `edit`, `session`, `relay`, `seam`) and every
+  conformance case but the contract one are byte-identical to `#7747`'s head `781d6e47b`; the
+  difference is exactly `contract.rs`, its dependency, its module registration and one case.
+
+The `crdt.*` contract gap of the section above is closed here: `Body::Crdt` hands its payload to
+`DocSession::submit_crdt` and returns the CRDT journal point, never the edit head; a viewer is
+refused `ReadOnly`. The remaining gaps (no tail, no author, no commit/lease, separate presence,
+opaque body, refusal mapping) are trait shapes and stay as listed.
+
+**`#7747`: replaced, not rebuilt.** Rewriting its head would move `781d6e47b` and drop the 39
+resolved review threads, while the document half is identical and that review still applies. The
+contract line is opened as a new PR against `main` with the same commits plus `contract.rs`;
+`#7747` stays untouched until it is open, then is closed as superseded by the contract line with a
+link. When craft-libs#8139 lands, the pin moves to the merge commit in its own change.

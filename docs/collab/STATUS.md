@@ -248,3 +248,30 @@ keeps the cycle: merge → host gate → push to the fork truth.
 replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
 New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth. Local disk stays
 clean: no local `cargo` runs, gates go to `agents`.
+
+### 5.89 craft-libs#8201 review round answered; head `87301ad0`, gate green (2026-12-12, 17:1xZ)
+
+- **What moved.** `storytold/craft-libs#8201` (head `269f4327`, stacked on #8139) had five
+  CodeRabbit line threads; all five are answered and resolved. The head is `87301ad0`, two commits
+  fast-forwarded to `fork/feat/live-relay-crdt`; `.github` untouched, the `craft-live` pins stay at
+  `bd573ed6`.
+- **Text engine.** `TextState` is now an immutable chunked log: `apply` shares history through
+  `Arc` chunks (64 operations) instead of copying the whole log, so `CrdtTexts::apply` does O(1)
+  work under the mutex. Both renderers walk an explicit stack; a 100 000-insert chain renders
+  without recursion in each crate's tests.
+- **Relay recovery.** Session ids carry a process generation and replica ids are `generation + n`,
+  so a stale session returns `UnknownSession` after a restart and a new peer never reuses a replica
+  id from the retained history (`with_journal` no longer resets to `session-0`/`ReplicaId(0)`).
+- **Answered, deferred.** Root `[workspace.dependencies]` registration of `craft-live`: adding it
+  conflicts with current main (verified with `merge-tree`), and merging main would carry workflow
+  files this fork key cannot push; the path dependency builds and `metadata --locked` passes, so
+  the registration lands with the stacked rebase after #8139.
+- **Gate (host `agents`).** `fmt --all --check` rc 0, `cargo metadata --locked` rc 0,
+  `clippy -p craft-live -p craft-crdt -p craft-live-relay --all-targets --no-deps -- -D warnings`
+  rc 0, `test` of the three crates 42 passed (crdt 9, live 15, live-relay 18), 0 failed.
+- **State.** The PR is open and mergeable, 0/5 unresolved. It returns `dirty` only if root
+  `Cargo.toml` is edited, which the revert avoids.
+
+**Next.** Unchanged on the wordcraft line: the human push of `feat/collab-adapter-contract-pr` with
+`workflow` scope replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance
+run from §5.1. New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.

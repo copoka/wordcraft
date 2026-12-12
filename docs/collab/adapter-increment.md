@@ -449,3 +449,34 @@ upstream workflow files needs `workflow` scope, the platform item
 `wordcraft:fork-push-workflow-scope` — so `#7747` stays open until a push with that scope lands
 the branch and the new PR replaces it. When craft-libs#8139 lands, the pin moves to the merge
 commit in its own change.
+
+## The ninth increment: the `crdt.*` journal through `craft_live::Texts` (2026-12-12)
+
+The eighth increment left the merge to the shared layer; this one delivers it on the contract line
+without touching the document half.
+
+- **`TextStore` is the adapter's `Texts` replica.** `crates/collab-adapter/src/texts.rs` implements
+  `craft_live::Texts` over the shared `RgaEngine`: `create`/`apply`/`state`/`text` per `TextId`,
+  bound to one `DocumentId`. The state is the shared engine's opaque value; the adapter never looks
+  inside it.
+- **A journal entry is a `TextOp`, not opaque bytes.** `TextUpdate` is `(TextId, TextOp)` and
+  `encode_text_update`/`decode_text_update` are its little-endian wire form. A malformed entry is a
+  `TextUpdateError`, never a panic and never a guess, and `Body::Crdt` decodes before it sequences.
+- **Repeat and order are safe by construction.** The engine's merge is commutative, and `TextStore`
+  also records the operations it merged, so replaying a journal entry leaves the stored state
+  byte-identical instead of appending a duplicate. `sync_texts` materialises a text a joiner has not
+  seen and merges the relay's journal; a reconnect replays it without moving a state it already has.
+- **The contract surface.** `ContractSession::submit_text` submits a `TextOp` as a lock-free
+  `Body::Crdt`; `sync_texts` takes the journal; `create_text`/`text`/`text_state` read the local
+  replica. `Body::Crdt` still sequences through `DocSession::submit_crdt` and never moves the edit
+  head or an inverse; the seam's own `submit_crdt` stays opaque and unchanged.
+- **The case.** `a_text_op_crosses_the_shared_contract_and_a_repeat_does_not_move_the_text` submits
+  two inserts through two `ContractSession`s on one relay: the author's and the peer's `Texts`
+  replicas both read `hi`, and replaying the journal backwards and twice leaves `text` and the
+  stored `TextState` where they were. Unit cases cover the codec round-trip, a malformed entry and a
+  store refusing another document.
+
+The seventh- and eighth-increment gaps that are trait shapes (no tail, no author, no commit/lease,
+separate presence, refusal names) are unchanged; this increment only makes the lock-free half's
+payload and merge the shared layer's.
+

@@ -13,6 +13,7 @@ use wordcraft_collab_adapter::ids::{BlockId, IdMap, block_node_paths};
 use wordcraft_collab_adapter::relay::MockRelay;
 use wordcraft_collab_adapter::seam::{CommitRefusalCode, RefusalCode, Role, Session};
 use wordcraft_collab_adapter::session::{CommentDraft, DocSession};
+use wordcraft_collab_adapter::{ElementId, ReplicaId, TextId, TextOp};
 use wordcraft_doc::props::CharProps;
 use wordcraft_doc::{Block, Cell, Document, ListKind, Paragraph, Path, Run, StoryRef, Table};
 
@@ -857,6 +858,42 @@ fn an_edit_crosses_the_shared_contract_to_the_other_replica() {
     assert_eq!(ann.with_session(|session| body_text(&session.doc)), vec!["one".to_owned(), "two!".to_owned()]);
     assert_eq!(body_text(&bob.doc), vec!["one".to_owned(), "two!".to_owned()]);
     assert_eq!(ann.with_session(|session| session.version()), 1);
+}
+
+/// The lock-free half through the shared contract: one replica submits `TextOp`s, the other takes
+/// the relay's journal, both `Texts` replicas read the same text, and replaying the entries does
+/// not move the stored state.
+#[test]
+fn a_text_op_crosses_the_shared_contract_and_a_repeat_does_not_move_the_text() {
+    let base = document(&["one", "two"]);
+    let relay = MockRelay::new(base.clone());
+    let ann = ContractSession::new(attach(&relay, "ann", Role::Editor, &base), "doc");
+    let bob = ContractSession::new(attach(&relay, "bob", Role::Editor, &base), "doc");
+    let text = TextId::new("body:0");
+    ann.create_text(&text);
+    bob.create_text(&text);
+
+    let first = ElementId { replica: ReplicaId(1), counter: 0 };
+    let second = ElementId { replica: ReplicaId(1), counter: 1 };
+    ann.submit_text(&text, TextOp::Insert { id: first, after: None, text: 'h' }).expect("ann inserts the first character");
+    ann.submit_text(&text, TextOp::Insert { id: second, after: Some(first), text: 'i' }).expect("ann inserts the next character");
+    assert_eq!(ann.text(&text).as_deref(), Some("hi"), "the author merges its own entries");
+
+    let delivered = bob.sync_texts().expect("bob takes the journal");
+    assert_eq!(delivered.len(), 2);
+    assert_eq!(bob.text(&text).as_deref(), Some("hi"), "the peer converges through the contract");
+
+    // The same entries again, in reverse: the reading and the stored state stay where they were.
+    let before = bob.text_state(&text).expect("bob has the text");
+    for entry in delivered.iter().rev().chain(delivered.iter()) {
+        bob.texts().ingest(&entry.update).expect("a repeated entry decodes");
+    }
+    assert_eq!(bob.text(&text).as_deref(), Some("hi"));
+    assert_eq!(bob.text_state(&text).expect("bob has the text"), before, "a repeat does not move the state");
+
+    // The author takes the same journal: the entries it already merged are a no-op.
+    assert_eq!(ann.sync_texts().expect("ann takes the journal too").len(), 2);
+    assert_eq!(ann.text(&text).as_deref(), Some("hi"));
 }
 
 #[test]

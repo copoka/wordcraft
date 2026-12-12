@@ -13,10 +13,16 @@
 //! - `craft_live::Session` is a per-document backend (`join(document, request)` returns a session
 //!   id and a replica). A [`DocSession`] is a joined replica. This wrapper is therefore created
 //!   *after* the replica joined; `join` reports the session the replica already has.
-//! - The contract's `Body` carries opaque bytes, while the adapter's payload is its own [`Edit`].
-//!   No serialised form of [`Edit`] exists on this line, so the wrapper keeps the edit in its own
-//!   queue and sends a token as the body. The relay never reads the payload; a real backend would
-//!   carry the same token plus the app's encoding when the app gains one.
+//! - The contract's `Body::Command` carries opaque bytes, while the adapter's payload is its own
+//!   [`Edit`]. No serialised form of [`Edit`] exists on this line, so the wrapper keeps the edit in
+//!   its own queue and sends a token as the body. The relay never reads the payload; a real backend
+//!   would carry the same token plus the app's encoding when the app gains one.
+//! - The lock-free half is not opaque any more. A `Body::Crdt` is a [`crate::texts::TextUpdate`]:
+//!   the wrapper decodes it into a [`craft_live::TextOp`], merges it through its
+//!   [`crate::texts::TextStore`] (a `craft_live::Texts` replica), and only then asks the replica
+//!   below to sequence the same bytes. A reader, including a late joiner, decodes the relay's
+//!   journal the same way; the engine's merge is idempotent and commutative, so a repeated or
+//!   reordered entry leaves the state where it was.
 //! - The contract has no `receive`/tail call, no author on an entry and no commit or lease; those
 //!   stay on [`crate::seam::Session`] and [`DocSession`]. `join` answers an empty tail because the
 //!   replica has already applied what it was handed.
@@ -34,12 +40,13 @@ use std::collections::BTreeMap;
 
 use craft_live::{
     Body, DocumentId, Join, JoinRequest, Joined, Lock, Peer as LivePeer, PeerId, RelayId, ReplicaId, Role as LiveRole, Scope as LiveScope, Sequence,
-    Session as LiveSession, SessionError, SessionId,
+    Session as LiveSession, SessionError, SessionId, TextId, TextOp,
 };
 
 use crate::edit::Edit;
 use crate::seam::{Refusal, RefusalCode, Role};
 use crate::session::DocSession;
+use crate::texts::{TEXT_UPDATE_KIND, TextStore, TextUpdate, decode_text_update, encode_text_update};
 
 /// The contract scope a convenience submission holds. A caller that already holds a scope of its
 /// own submits a [`Body::Command`] directly.
@@ -88,6 +95,7 @@ pub struct ContractSession {
     pending: RefCell<BTreeMap<u64, Edit>>,
     next_token: RefCell<u64>,
     clock_ms: RefCell<u64>,
+    texts: TextStore,
 }
 
 impl ContractSession {
@@ -96,6 +104,7 @@ impl ContractSession {
         let document = document.into();
         let session = SessionId::new(inner.peer());
         let relay = RelayId::new(format!("relay:{document}"));
+        let texts = TextStore::new(document.clone());
         ContractSession {
             inner: RefCell::new(inner),
             document,
@@ -105,6 +114,7 @@ impl ContractSession {
             pending: RefCell::new(BTreeMap::new()),
             next_token: RefCell::new(0),
             clock_ms: RefCell::new(0),
+            texts,
         }
     }
 
@@ -143,6 +153,46 @@ impl ContractSession {
         self.acquire(&self.document, &self.session, &scope, ADAPTER_LOCK_TTL_MS)?;
         let body = self.queue(edit, &scope);
         LiveSession::submit(self, &self.document, &self.session, body)
+    }
+
+    /// The replica's `craft_live::Texts` boundary, for a caller that reads a text directly.
+    pub fn texts(&self) -> &TextStore {
+        &self.texts
+    }
+
+    /// Create `text` on this replica, if it does not exist yet, and return its state.
+    pub fn create_text(&self, text: &TextId) -> craft_live::TextState {
+        self.texts.ensure_text(text)
+    }
+
+    /// The reading of `text` on this replica, if it has been created.
+    pub fn text(&self, text: &TextId) -> Option<String> {
+        self.texts.read(text)
+    }
+
+    /// A copy of the state of `text` on this replica, if it has been created.
+    pub fn text_state(&self, text: &TextId) -> Option<craft_live::TextState> {
+        self.texts.snapshot(text)
+    }
+
+    /// Submit one [`TextOp`] through the contract: a lock-free `Body::Crdt` carrying the entry the
+    /// relay's CRDT journal stores. The local [`TextStore`] merges it as the submission lands.
+    pub fn submit_text(&self, text: &TextId, op: TextOp) -> Result<Sequence, SessionError> {
+        let payload = encode_text_update(&TextUpdate { text: text.clone(), op });
+        LiveSession::submit(self, &self.document, &self.session, Body::Crdt { kind: TEXT_UPDATE_KIND.to_owned(), payload })
+    }
+
+    /// Take the CRDT journal this replica has not merged yet, decode every entry into a
+    /// [`TextUpdate`] and merge it. A repeated call hands over nothing new; a reconnect replays the
+    /// whole journal, which is safe because the merge is idempotent and commutative.
+    pub fn sync_texts(&self) -> Result<Vec<crate::seam::CrdtDelivery>, SessionError> {
+        let deliveries = self.with_session(|inner| inner.sync_crdt()).map_err(map_refusal)?;
+        for delivery in &deliveries {
+            self.texts.ingest(&delivery.update).map_err(|error| {
+                SessionError::Invalid(format!("the crdt journal entry {} does not decode into a text op: {error}", delivery.version))
+            })?;
+        }
+        Ok(deliveries)
     }
 
     fn queue(&self, edit: Edit, scope: &LiveScope) -> Body {
@@ -299,7 +349,13 @@ impl LiveSession for ContractSession {
                 Ok(Sequence(version))
             }
             Body::Crdt { payload, .. } => {
+                // The payload is an app entry, not opaque bytes: decode it before sequencing so a
+                // malformed body is refused without a journal position, then merge the same entry
+                // the relay will hand every other replica.
+                let update = decode_text_update(&payload)
+                    .map_err(|error| SessionError::Invalid(format!("the crdt body does not decode into a text op: {error}")))?;
                 let version = self.with_session(|inner| inner.submit_crdt(payload)).map_err(map_refusal)?;
+                self.texts.merge(&update);
                 Ok(Sequence(version))
             }
             Body::Frame(_) => Err(SessionError::Invalid("the adapter carries no opaque frames".to_owned())),
@@ -320,7 +376,10 @@ mod tests {
     use crate::relay::MockRelay;
     use crate::seam::Role;
     use crate::session::DocSession;
-    use craft_live::{Body, DocumentId, Join, JoinRequest, Role as LiveRole, Scope as LiveScope, Session as LiveSession, SessionError};
+    use craft_live::{
+        Body, DocumentId, ElementId, Join, JoinRequest, ReplicaId, Role as LiveRole, Scope as LiveScope, Session as LiveSession, SessionError,
+        TextId, TextOp,
+    };
     use wordcraft_doc::props::CharProps;
     use wordcraft_doc::{Block, Document, Paragraph};
 
@@ -398,18 +457,35 @@ mod tests {
     fn a_crdt_body_reaches_the_replica_journal_without_touching_the_edit_head() {
         let contract = ContractSession::new(replica("ann", Role::Editor), "doc");
         let document = DocumentId::new("doc");
+        let text = TextId::new("body:0");
+        let op = TextOp::Insert { id: ElementId { replica: ReplicaId(1), counter: 0 }, after: None, text: 'a' };
+        let payload = crate::texts::encode_text_update(&crate::texts::TextUpdate { text: text.clone(), op });
         let sequence = contract
-            .submit(&document, contract.session_id(), Body::Crdt { kind: "grow-only-set".into(), payload: 7u32.to_le_bytes().to_vec() })
-            .expect("the contract carries the shared layer's bytes");
+            .submit(&document, contract.session_id(), Body::Crdt { kind: crate::texts::TEXT_UPDATE_KIND.into(), payload })
+            .expect("the contract carries the shared layer's text entry");
         assert_eq!(sequence, craft_live::Sequence(1));
         assert_eq!(contract.with_session(|session| session.version()), 0, "a crdt update does not move the edit head");
+        assert_eq!(contract.text(&text).as_deref(), Some("a"), "the adapter merged the entry into its Texts replica");
+    }
+
+    #[test]
+    fn a_malformed_crdt_body_is_refused_before_it_is_journalled() {
+        let contract = ContractSession::new(replica("ann", Role::Editor), "doc");
+        let refused = contract
+            .submit(&DocumentId::new("doc"), contract.session_id(), Body::Crdt { kind: "wordcraft:text-op".into(), payload: vec![1, 2, 3] })
+            .expect_err("the bytes are not a text entry");
+        assert!(matches!(refused, SessionError::Invalid(_)));
+        assert_eq!(contract.with_session(|session| session.crdt_version()), 0, "nothing reached the journal");
     }
 
     #[test]
     fn a_viewer_cannot_submit_a_crdt_body() {
         let contract = ContractSession::new(replica("vic", Role::Viewer), "doc");
+        let text = TextId::new("body:0");
+        let op = TextOp::Insert { id: ElementId { replica: ReplicaId(1), counter: 0 }, after: None, text: 'a' };
+        let payload = crate::texts::encode_text_update(&crate::texts::TextUpdate { text, op });
         let refused = contract
-            .submit(&DocumentId::new("doc"), contract.session_id(), Body::Crdt { kind: "grow-only-set".into(), payload: 7u32.to_le_bytes().to_vec() })
+            .submit(&DocumentId::new("doc"), contract.session_id(), Body::Crdt { kind: crate::texts::TEXT_UPDATE_KIND.into(), payload })
             .expect_err("a viewer does not write");
         assert_eq!(refused, SessionError::ReadOnly);
     }

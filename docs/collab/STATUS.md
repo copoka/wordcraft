@@ -237,6 +237,10 @@ keeps the cycle: merge → host gate → push to the fork truth.
   164 M, pdfcraft 12 M. They are not ours to delete; noted for the chair's cleanup queue.
 - **No code or config change.** `.github`, the `craft-live` pin `bd573ed6`, `#7747` head
   `781d6e47b`, `#10081` and `craft-libs#8139` are untouched; docs-only change on the contract line.
+- **Drift.** `origin/main` moved to `8d1689a1a` (29 commits, paste/line-break and layout-parity
+  fixes). Merged into `collab/integration` as `8ff81cf4c` with no conflicts; full `cargo xtask ci`
+  9/9 on `agents` with `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR` (`wordcraft-gate-20261212h.log`), pushed
+  to the fork. Upstream `main` carries no `docs/collab` files, so the merge kept every record.
 - **Fallback side effect.** A local fallback gate now needs a fresh `target/`; with 18 GB free it can
   rebuild incrementally if `agents` is down, but `xtask ci`/`wasm` remain host-only.
 

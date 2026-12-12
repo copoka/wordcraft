@@ -161,3 +161,34 @@ through `Texts`. Still open: the human push of `feat/collab-adapter-contract-pr`
 scope (platform `wordcraft:fork-push-workflow-scope`) replaces `#7747`; re-pin `craft-live` to the
 `#8139` merge commit when it lands; the human acceptance run from §5.1. New `origin/main` drift
 keeps the cycle: merge → host gate → push to the fork truth.
+
+### 5.86 `craft-libs#345` `craft-crdt` is rebased onto `main`; the push and the PR head are both platform-blocked (2026-12-12, 09:02Z)
+
+- **Rebase.** The five commits of `storytold/craft-libs#345` (head `cef9e963`, base `392b8720`) are rebased
+  onto `main` `bf979488` in a fresh `copoka/craft-libs` clone; tip `59912b9800`, 22 files, +3471/−0,
+  `.github` in the diff: 0 paths. Conflicts were mechanical only: `Cargo.toml` workspace members
+  (kept every crate `main` added, inserted the `craft-crdt` line) and `Cargo.lock` (main's lock plus the
+  11-line `craft-crdt` entry); `cargo metadata --locked` rc 0; no source or test conflicts.
+- **Gate (host `agents`).** `fmt --check` rc 0, `clippy --all-targets -- -D warnings` rc 0,
+  `test -p craft-crdt` 42 passed / 0 failed / 1 ignored; log
+  `.craft/logs/wordcraft-craft-libs-345-gate-20261212.log`.
+- **Push is refused.** `git push` of the branch, of a ref at upstream `main`, and of a tag all return
+  ``refusing to allow an OAuth App to create or update workflow `.github/workflows/actions.lock` without
+  `workflow` scope``; `merge-upstream` returns the same text as HTTP 422 and the Git Data ref API returns
+  404 for an upstream-tree commit (a fork-main-tree control ref is created 201). The side effect is
+  structural: fork `main` `0a9d1f48` is 19 819 commits behind `bf979488`, so any branch on current
+  `main` carries workflow deltas the `copoka` actor (scopes `gist,read:org,repo`) may not introduce.
+  Probe refs were deleted.
+- **The PR head is not ours.** `#345`'s head repo is `wdunn001/craft-libs` (`copoka` has `pull` only),
+  so even a pushed branch in `copoka/craft-libs` could not move that PR. A successor PR must come from
+  `copoka:craft-crdt` — exactly the push that is blocked.
+- **Artifacts.** `.craft/orchestration/patches/craft-libs-345-crdt-rebase-20261212/` holds the branch
+  bundle (prerequisite `bf979488`), the 5-commit mbox and a README with every measured error and the
+  exact push commands; the series is also a gist (`bef7c9f8`) and a comment on `#345` (`7648781708`).
+  Queue item `craft-libs-345-crdt-rebase-20261212` is `blocked-platform` with this evidence.
+
+**Next.** One workflow-scoped step closes the item: fetch upstream `main`, load the bundle, push
+`craft-crdt` to `copoka/craft-libs`, then either the maintainer moves `#345`'s head or a successor PR
+`copoka:craft-crdt → storytold:main` is opened (tip `59912b9800` is gate-green). Unchanged on this
+line: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope replaces `#7747`;
+re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.

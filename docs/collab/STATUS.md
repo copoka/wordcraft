@@ -214,6 +214,12 @@ re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
   12 conformance + 6 degrade passed (`wordcraft-craft-libs-8139-gate-20261212.log`).
 - **Pins.** The five projects stay on `bd573ed6`; re-pin to the `#8139` merge commit is its own
   change. `#7747`, `#10081` and the fork truth `8b4fc5c1d` are untouched.
+- **Drift.** `origin/main` moved one commit (`f2361a522`, UI clipboard paste) since `286aa1442`;
+  merged into `collab/integration` as `7741e531a`, full `cargo xtask ci` 9/9 there (7175 tests,
+  `wordcraft-gate-20261212g.log`), pushed fast-forward to `fork/collab/integration`.
+  `remote-build.sh` does not forward `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`: through the wrapper the
+  data-dependent `cmd::packs` tests fail at random, so the full gate runs over direct `ssh` with
+  both variables and `umask 022`.
 
 **Next.** `#8139` is merge-ready with no open threads; the merge belongs to the maintainer and is
 not on the critical path — the pin already carries the contract. Still open: the human push of

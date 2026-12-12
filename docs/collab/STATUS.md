@@ -220,6 +220,10 @@ re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
   `remote-build.sh` does not forward `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`: through the wrapper the
   data-dependent `cmd::packs` tests fail at random, so the full gate runs over direct `ssh` with
   both variables and `umask 022`.
+- **Re-review.** CodeRabbit's second pass added one thread on the same code (`differential` compared
+  replicas only after the last round): fixed in `a2dacd5` — the comparison runs inside every round,
+  and the order-dependent test pins `differential(&DeliveryOrder, &DeliveryOrder, 2, 2, 6)` as `Err`
+  at `step == 0`. Thread resolved; `#8139` head `a2dacd5`, 0 unresolved.
 
 **Next.** `#8139` is merge-ready with no open threads; the merge belongs to the maintainer and is
 not on the critical path — the pin already carries the contract. Still open: the human push of

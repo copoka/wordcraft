@@ -370,3 +370,29 @@ New `origin/main` drift keeps the cycle: merge → host gate → push to the for
 **Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
 replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
 New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.
+
+### 5.95 craft-libs#8201 third review round: chunk release through `Arc::into_inner` (2026-12-12, 23:2xZ)
+
+- **What moved.** `storytold/craft-libs#8201` (head `69b13eb477`) carried one new minor CodeRabbit
+  thread at `crates/live/src/texts.rs:53` (stability): between `Arc::try_unwrap` returning `Err` and
+  dropping that value, another thread's drop could release the last reference and re-enter
+  `Chunk::drop` recursively. Fixed as a fast-forward to `410d71b415`: the release loop now calls
+  `Arc::into_inner`, detaching `older` and continuing on `Some`, stopping on `None`. `.github` is
+  untouched and the `craft-live` pins stay `bd573ed6`.
+- **Why it is race-free.** `into_inner` does the ownership handover in one atomic step, so when two
+  snapshots are dropped on two threads exactly one receives the chunk and the rest only release
+  shared references; a chunk another snapshot still owns is left intact.
+- **Regression.** `concurrent_release_at_a_chunk_boundary_does_not_recurse` drops an old snapshot
+  and a newer one that shares the chain below its head on two threads, eight rounds, and asserts
+  the release probe's peak stays at two frames.
+- **Gate (host `agents`, `umask 022`, `CARGO_BUILD_JOBS=4`).** `fmt --all --check` rc 0,
+  `cargo metadata --locked` rc 0, clippy `-p craft-live -p craft-crdt -p craft-live-relay
+  --all-targets --no-deps -- -D warnings` rc 0, three-crate tests green: craft-live lib 3/3 (both
+  earlier release tests plus the new concurrent one), relay 12/12 + wire 7/7, crdt green
+  (`/tmp/craft-libs-8201-thread3-gate.log`).
+- **State.** Thread answered and resolved; `#8201` is open, `mergeable=true`, head `410d71b415`,
+  0 of 8 unresolved. The head is a fast-forward on the fork branch `feat/live-relay-crdt`.
+
+**Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
+replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
+New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.

@@ -412,9 +412,10 @@ The forms do not line up one for one, so the seam stays the internal compatibili
   (a viewer is refused `ReadOnly`, a writer without the lease `Lease`); applying the journal is
   still `Texts`, and `join`'s tail stays empty because the contract has no tail call.
 
-The cases: 57 unit tests (five in `contract.rs`) and 22 conformance tests, the new one
-`an_edit_crosses_the_shared_contract_to_the_other_replica` submitting through `craft_live::Session`
-and converging with a peer on the internal seam. `fmt`, `clippy -D warnings` and the full
+The cases: 74 unit tests (seven in `contract.rs`) and 24 conformance tests, the new ones
+`an_edit_crosses_the_shared_contract_to_the_other_replica` (submitting through
+`craft_live::Session` and converging with a peer on the internal seam) and two on a `Body::Crdt`
+reaching the replica's journal without moving the edit head. `fmt`, `clippy -D warnings` and the full
 `cargo xtask ci` gate ran on the build host.
 
 ## The contract line carries the adapter half of increments 8–11; `#7747` is replaced (2026-12-12)
@@ -440,6 +441,11 @@ opaque body, refusal mapping) are trait shapes and stay as listed.
 
 **`#7747`: replaced, not rebuilt.** Rewriting its head would move `781d6e47b` and drop the 39
 resolved review threads, while the document half is identical and that review still applies. The
-contract line is opened as a new PR against `main` with the same commits plus `contract.rs`;
-`#7747` stays untouched until it is open, then is closed as superseded by the contract line with a
-link. When craft-libs#8139 lands, the pin moves to the merge commit in its own change.
+successor is a clean branch cut from `origin/main` `286aa1442` with the adapter stack plus
+`contract.rs` (`feat/collab-adapter-contract-pr`, kept locally and as a bundle in the project's
+patch set): its diff touches no `.github` file, whereas a PR from the fork line would revert the
+workflows that line kept. That branch cannot be pushed by the project's credential — adding the
+upstream workflow files needs `workflow` scope, the platform item
+`wordcraft:fork-push-workflow-scope` — so `#7747` stays open until a push with that scope lands
+the branch and the new PR replaces it. When craft-libs#8139 lands, the pin moves to the merge
+commit in its own change.

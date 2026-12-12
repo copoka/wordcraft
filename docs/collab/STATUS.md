@@ -102,3 +102,34 @@ drift takes the same cycle: merge → host gate → push to the fork.
 increments 8–11 onto the contract line and decide whether #7747 is rebuilt on it or replaced by a
 new PR. Then `Texts` for the `crdt.*` body, and the human acceptance run from §5.1. New
 `origin/main` drift keeps the same cycle: merge → host gate → push to the fork truth.
+
+### 5.84 The contract line carries the adapter half of increments 8–11; the clean PR waits on workflow scope (2026-12-12, 07:1xZ)
+
+- **What moved.** Increments 8–11 split in two. The app-side half (the lease and kittest panel
+  `8018bd3ee`, the two-client host run `01da135c6`, the retired host-owned commit `c684d802e`)
+  needs the in-tree `crates/collab-*` stack; it stays on `feature/realtime-collaboration` as the
+  reference wiring. The adapter half — lock-free `crdt.*` (`570892983`) and its review round
+  (`781d6e47b`) — is cherry-picked onto the contract line; the document half is byte-identical to
+  `#7747`'s head `781d6e47b`.
+- **One contract gap closed.** `Body::Crdt` now reaches `DocSession::submit_crdt` and returns the
+  CRDT journal point, never the edit head; a viewer is refused `ReadOnly`. The other §5.83 gaps
+  are trait shapes (no tail/author/commit/lease, separate presence, refusal names).
+- **Tests.** 74 unit (seven in `contract.rs`) and 24 conformance cases.
+- **Gates (host `agents`, full `cargo xtask ci`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`).**
+  9/9 on the fork-line head (`wordcraft-gate-20261212c.log`) and 9/9 on the clean PR head
+  (`f4703905e`, `wordcraft-gate-20261212d.log`): fmt, clippy, test (7197), i18n-report, language,
+  doctest, assets, layers, wasm.
+- **Clean PR branch is blocked on push, not on code.** A branch cut from `origin/main`
+  `286aa1442` plus the adapter stack carries no `.github` change and its diff is 14 files; the
+  fork's credential rejects it because adding the upstream workflow files needs `workflow` scope
+  (platform item `wordcraft:fork-push-workflow-scope`). It is kept locally as
+  `feat/collab-adapter-contract-pr` and exported as a bundle in `.craft/orchestration/patches/`;
+  a human push with that scope opens the PR.
+- **Pushed.** `fork/feat/collab-adapter-contract` = the fork line (adapter half + decision, no
+  `.github` change, fast-forward from `e13b00e91`); the stable-clippy fix rides as one four-line
+  commit on the clean branch only. `#7747` is untouched and stays open until the successor lands.
+- **`#10081`** untouched; `craft-libs#8139` is still open, so the re-pin is its own change.
+
+**Next.** A human push of `feat/collab-adapter-contract-pr` with `workflow` scope, then the PR
+replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit when it lands; apply the `crdt`
+journal in `Texts`; the human acceptance run from §5.1.

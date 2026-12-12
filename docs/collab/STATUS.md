@@ -193,38 +193,31 @@ keeps the cycle: merge → host gate → push to the fork truth.
 line: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope replaces `#7747`;
 re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
 
-### 5.87 The #8139 review round is answered on the contract line; gate green at `a5c027b` (2026-12-12, 12:0xZ)
+### 5.87 The #8139 review round is answered on the contract line; gate green at `a2dacd5` (2026-12-12, 12:0xZ)
 
 - **What moved.** `storytold/craft-libs#8139` (head `bd573ed6`, 12 files under `crates/live`) had six
-  line threads from the CodeRabbit pass. All six are answered and resolved; the head is now
-  `a5c027b` — one commit on top of `bd573ed6`, pushed fast-forward to
-  `fork/feat/live-session-contracts`, `.github` untouched, PR `open`/`mergeable`, 0 unresolved.
-- **Fixes with tests.** Lock deadlines are computed with `checked_add`: a TTL that cannot be
-  represented returns `SessionError::Invalid`, and a failed `refresh` leaves the held lock intact.
-  `read(None)` includes message 0 and only a supplied cursor is exclusive. `TextState` gained
-  `from_ops`/`ops` (the canonical op log), so an engine in another crate can own its storage; the
-  renderer walks an explicit stack (300 000-element chain test); `differential` shuffles the
-  round's batch per replica and an order-dependent engine is now caught between replicas; zero
-  replicas compares nothing instead of indexing an empty vector.
-- **Answered, deferred.** The associated-state-type variant of the `TextEngine` note changes what
-  `Texts` returns; five projects pin this tip and no second engine exists to validate the shape, so
-  it stays a follow-up rather than freezing a generic API now. Written on the thread.
-- **Gate (host `agents`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`).** `cargo fmt --all --check`
-  rc 0, `cargo clippy -p craft-live --all-targets -- -D warnings` rc 0, `cargo test -p craft-live`
-  12 conformance + 6 degrade passed (`wordcraft-craft-libs-8139-gate-20261212.log`).
-- **Pins.** The five projects stay on `bd573ed6`; re-pin to the `#8139` merge commit is its own
-  change. `#7747`, `#10081` and the fork truth `8b4fc5c1d` are untouched.
-- **Drift.** `origin/main` moved one commit (`f2361a522`, UI clipboard paste) since `286aa1442`;
-  merged into `collab/integration` as `7741e531a`, full `cargo xtask ci` 9/9 there (7175 tests,
-  `wordcraft-gate-20261212g.log`), pushed fast-forward to `fork/collab/integration`.
-  `remote-build.sh` does not forward `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`: through the wrapper the
-  data-dependent `cmd::packs` tests fail at random, so the full gate runs over direct `ssh` with
-  both variables and `umask 022`.
-- **Re-review.** CodeRabbit's second pass added one thread on the same code (`differential` compared
-  replicas only after the last round): fixed in `a2dacd5` — the comparison runs inside every round,
-  and the order-dependent test pins `differential(&DeliveryOrder, &DeliveryOrder, 2, 2, 6)` as `Err`
-  at `step == 0`. Thread resolved; `#8139` head `a2dacd5`, 0 unresolved.
-
+  CodeRabbit line threads; all are answered and resolved, and the head is now `a2dacd5` — two commits
+  on top of `bd573ed6`, fast-forwarded to `fork/feat/live-session-contracts`, `.github` untouched,
+  PR `open`/`mergeable`, 0 unresolved.
+- **Fixes with tests.** Lock deadlines use `checked_add`: an unrepresentable TTL returns
+  `SessionError::Invalid`, and a failed `refresh` keeps the held lock. `read(None)` includes message 0
+  and only a supplied cursor is exclusive. `TextState` gained `from_ops`/`ops` (the canonical op log),
+  so an engine in another crate can own its storage; the renderer walks an explicit stack (300 000
+  element chain test); `differential` gives each replica its own delivery order and compares replicas
+  after every round, and zero replicas compares nothing.
+- **Answered, deferred.** An associated state type on `TextEngine` changes what `Texts` returns; five
+  projects pin this tip and no second engine exists to validate the shape, so it stays a follow-up.
+  Written on the thread.
+- **Gate (host `agents`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`).** `fmt --all --check` rc 0,
+  `clippy -p craft-live --all-targets -- -D warnings` rc 0, `test -p craft-live` 12 conformance + 6
+  degrade passed (`wordcraft-craft-libs-8139-gate-20261212.log`).
+- **Re-review.** One more thread asked for the in-round comparison; `a2dacd5` adds it and pins
+  `differential(&DeliveryOrder, &DeliveryOrder, 2, 2, 6)` as `Err` at `step == 0`.
+- **Drift and pins.** `origin/main` `f2361a522` merged into `collab/integration` as `7741e531a`, full
+  `cargo xtask ci` 9/9 there (7175 tests, `wordcraft-gate-20261212g.log`), pushed to the fork. The
+  five projects stay on `bd573ed6`; re-pin is its own change. `#7747` and `#10081` are untouched.
+  `remote-build.sh` does not forward `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, so the full gate runs over
+  direct `ssh` with both variables.
 **Next.** `#8139` is merge-ready with no open threads; the merge belongs to the maintainer and is
 not on the critical path — the pin already carries the contract. Still open: the human push of
 `feat/collab-adapter-contract-pr` with `workflow` scope (platform `wordcraft:fork-push-workflow-scope`)

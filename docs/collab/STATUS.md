@@ -51,3 +51,26 @@ journal to `Texts`; the human acceptance run from §5.1.
 - **`#7747`.** Untouched: head `781d6e47b`, `mergeable=true`, `unstable`.
 - **Queue.** `wordcraft-main-drift-20261211c` closed with this evidence in
   `.craft/orchestration/pr-workqueue.json`.
+
+
+### 5.82 The `286aa1442` main drift is merged; the full gate is green (2026-12-12, 02:02Z)
+
+- **Merge.** `origin/main` `286aa1442` (#10460, "Equations: add span selection
+  and deletion helpers") adds 7 README lines and 125 lines in
+  `crates/doc/src/math_edit.rs`; `.github` is untouched (0 files). Merged into
+  truth `cd43bf849` as `f75aee346` (merge-tree rc 0, no conflicts).
+- **Gate (host `agents`, full `cargo xtask ci`).** On `f75aee346` with
+  `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR` set and `umask 022`: all 9 steps passed —
+  fmt, clippy `-D warnings`, test, i18n-report, language, doctest, assets,
+  layers, wasm (log `.craft/logs/wordcraft-gate-20261212a.log`).
+- **Push.** `fork/collab/integration` and
+  `fork/collab/integration-main-candidate` move `cd43bf849 → f75aee346`, with
+  this record on top; both were at the same head before the push.
+- **`#7747`.** Untouched: head `781d6e47b`, `mergeable=true`, `unstable`,
+  0 of 39 unresolved.
+- **Queue.** `wordcraft-main-drift-20261212a` closed with this evidence in
+  `.craft/orchestration/pr-workqueue.json`.
+
+**Next.** Unchanged: §1 delegation when `craft-libs#3235` lands; the `crdt`
+journal to `Texts`; the human acceptance run from §5.1. New `origin/main`
+drift takes the same cycle: merge → host gate → push to the fork.

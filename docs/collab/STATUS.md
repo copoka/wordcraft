@@ -25,3 +25,29 @@ journal with the earlier sections (§5.1–§5.79) lives on
 **Next.** Unchanged: §1 delegation when `craft-libs#3235` lands; the `crdt`
 journal to `Texts`; the human acceptance run from §5.1.
 
+
+### 5.81 The `1d9d0026b` main drift is merged; the full gate is green (2026-12-12, 01:31Z)
+
+- **Merge.** `origin/main` `1d9d0026b` (#10616, "Use native Intel and Apple
+  silicon macOS updates") is a craft-libs pin bump: 39 workspace refs and
+  `crates/ui-egui/Cargo.toml` move `21804e1e → 823197fc`, with `Cargo.lock`.
+  Merged into truth `1e787d58a` as `408d942ed` (merge-tree rc 0, no conflicts);
+  `.github` untouched.
+- **Two pre-existing gate gaps, not merge conflicts.** Stable clippy 1.99
+  rejected two `is_some_and(&is_start)` borrows in upstream
+  `crates/ui-egui/src/canvas/comment_mark.rs` (the same code is on
+  `origin/main`); fixed as `is_some_and(is_start)` in `261ec0b35`. The proofing
+  and PDF tests need the optional inputs the upstream gate provisions: host
+  `agents` now has craft-i18n at `craft-i18n.rev` `02f59568`, craft-fonts at
+  `b076417b`, and STIX Two Math in `~/.fonts`. Tests run through
+  `cargo-nextest`; without it one process runs every test and the global
+  `FontDb` leaks across them.
+- **Gate (host `agents`, full `cargo xtask ci`).** On `261ec0b35` with
+  `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR` set: all 9 steps passed — fmt, clippy
+  `-D warnings`, test, i18n-report, language, doctest, assets, layers, wasm.
+- **Push.** `fork/collab/integration` and
+  `fork/collab/integration-main-candidate` move `1e787d58a → 261ec0b35`, with
+  this record on top.
+- **`#7747`.** Untouched: head `781d6e47b`, `mergeable=true`, `unstable`.
+- **Queue.** `wordcraft-main-drift-20261211c` closed with this evidence in
+  `.craft/orchestration/pr-workqueue.json`.

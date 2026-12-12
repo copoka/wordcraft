@@ -739,20 +739,35 @@ fn is_main_typed(pkg: &Package, name: &str) -> bool {
 fn check_dup_main(pkg: &Package, acc: &mut Acc) {
     observation_contract! {
         rules: "CT-DUP-MAIN";
-        collections: "access.missing*1,field.content_types*2,field.entries*1,type.Vec*1";
+        collections: "access.missing*1,field.bytes*1,field.content_types*3,field.entries*1,type.Vec*2";
         scope: "main-typed OPC parts; inert classification requires a selected ordinary main and complete internal target discovery";
         loss: "selection unavailable or ambiguous; incomplete content-type or relationship discovery";
         fallback: "retain proven cardinality findings when inertness cannot be established";
         package_loss: "independent";
     }
 
-    // The manifest supplies types to parts but is itself package metadata.
-    let main_typed: Vec<&str> = pkg
-        .entries
-        .iter()
-        .filter(|e| !e.is_dir && !e.name.eq_ignore_ascii_case("[Content_Types].xml") && is_main_typed(pkg, &e.name))
-        .map(|e| e.name.as_str())
-        .collect();
+    // The manifest supplies types to parts but is itself package metadata. A whole package embedded
+    // through an altChunk is content, not a second main document or an XML part: the XML classifier
+    // excludes it (never the part an officeDocument relationship selects), and its contents are not
+    // examined. Every such excluded part with an XML content type is noted, main-typed or not.
+    let alt_chunks = relationship_targets(pkg, "aFChunk");
+    let mut main_typed: Vec<&str> = Vec::new();
+    for e in pkg.entries.iter().filter(|e| !e.is_dir && !e.name.eq_ignore_ascii_case("[Content_Types].xml")) {
+        let name = e.name.as_str();
+        let main = is_main_typed(pkg, name);
+        let embedded = alt_chunks.contains(&name.to_ascii_lowercase())
+            && e.bytes.as_deref().is_some_and(package::is_zip_package)
+            && !package::is_xml_part(pkg, name);
+        if embedded {
+            if main {
+                acc.note(format!("CT-DUP-MAIN: {name} is a package embedded through an altChunk relationship; its contents were not examined"));
+            } else if pkg.content_types.of(name).is_some_and(package::is_xml_content_type) || name.to_ascii_lowercase().ends_with(".rels") {
+                acc.note(format!("{name} is a package embedded through an altChunk relationship; its contents were not examined"));
+            }
+        } else if main {
+            main_typed.push(name);
+        }
+    }
     if main_typed.len() <= 1 {
         return;
     }

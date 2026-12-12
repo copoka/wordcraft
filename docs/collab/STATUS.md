@@ -347,3 +347,26 @@ New `origin/main` drift keeps the cycle: merge → host gate → push to the for
 **Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
 replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
 New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.
+
+### 5.94 `origin/main` `7374341f4` (egui `dab3e05b`, winit `60d49bec`) merged; full gate 9/9 (2026-12-12, 23:1xZ)
+
+- **Drift.** `origin/main` moved `9f79f9332 → 7374341f4`, one commit: the egui set `c4550042` →
+  `dab3e05b` and winit `3fd7ae64` → `60d49bec` (#10719, a minimized window isn't painted). The delta
+  is 15 egui/winit revisions in `Cargo.toml` plus their `Cargo.lock` sources. `merge-tree
+  --write-tree` rc 0; merged into `collab/integration` as `d696542a0` with no conflicts.
+- **Untouched.** `.github` is not in the range; the craft-libs pin `823197fc` and the contract
+  branch's `craft-live` pin `bd573ed6` do not move; `docs/collab` and `crates/collab-adapter` stay.
+- **Gate (host `agents`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`, `CARGO_BUILD_JOBS=4`).**
+  The first run aborted at `test` with `No space left on device` (host disk 100%, several project
+  gates running); only our own stale output was removed (`wordcraft/target/debug/incremental` 19 G,
+  `target/wasm32-unknown-unknown` 8 G, `target/release` 1.2 G; 28 G free), then the re-run passed the
+  full `cargo xtask ci` 9/9: fmt, clippy, test, i18n-report, language, doctest, assets, layers, wasm
+  (`wordcraft-gate-20261212m.log`).
+- **State.** Truth pushed to the fork `collab/integration` as a fast-forward; a docs-only STATUS
+  commit sits on top, no new gate. `#7747` head `781d6e47b` and `#10081` head `942887369` stay open
+  and mergeable; `craft-libs#8139` and `#8201` (`69b13eb477`) are untouched; the third minor
+  `texts.rs:53` thread stays for the separate item after its hold.
+
+**Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
+replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
+New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.

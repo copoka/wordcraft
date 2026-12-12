@@ -324,4 +324,26 @@ New `origin/main` drift keeps the cycle: merge → host gate → push to the for
 - **Gate (host `agents`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`).** `fmt --all --check` rc 0, `cargo metadata --locked` rc 0, clippy `-p craft-live -p craft-crdt -p craft-live-relay --all-targets --no-deps -- -D warnings` rc 0, three-crate tests 45 passed / 0 failed (`/tmp/craft-libs-8201-threads-gate.log`).
 - **State.** Both new threads answered and resolved; `#8201` is open, `mergeable=true`, head `69b13eb477`, 0 of 7 unresolved.
 
-**Next.** Unchanged on the wordcraft line: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1. New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.
+### 5.93 `origin/main` `9f79f9332` merged; full gate 9/9 at `2886d0447` (2026-12-12, 21:4xZ)
+
+- **Drift.** `origin/main` moved `f1a73fcbb → 9f79f9332` (18 commits: XML entity and attribute
+  validation, media-magic and reader-limit fixes, #10683/#10688/#10691/#10697/#10699, merge
+  #10726). The content delta from the merge base is four files in `crates/validate` (lib.rs,
+  scan.rs, its tests, observation-contracts.md); `merge-tree --write-tree` rc 0. Merged into
+  `collab/integration` as `2886d0447` with no conflicts.
+- **Base kept.** `.github` stays as the branch carries it: the range would add five nightly
+  workflows and touch four more, but the merge resolves to the branch side. `docs/collab` and the
+  whole `crates/collab-adapter` line are untouched; the `craft-live` pin `bd573ed6` lives on the
+  contract branch and is not in this range, and `#7747`/`#10081`/`#8201` are untouched.
+- **Gate (host `agents`, `umask 022`, `-j 4`).** The first run named
+  `CRAFT_I18N_DIR=~/build/i18n-9fa32aec` failed two `ui-egui` i18n tests: that checkout is
+  divergent (not a descendant of the pin) and has no `locales/hi/wordcraft.tsv`, so 30 listed
+  languages met 29 embedded catalogs. The repo's `craft-i18n.rev` is `02f59568`, and
+  `~/build/craft-i18n-pin` at that rev carries the Hindi catalog; the re-run with it passed. Full
+  `cargo xtask ci` 9/9: 7234 tests passed, 8 skipped (`wordcraft-gate-20261212l.log`).
+- **State.** Truth pushed to the fork `collab/integration`; a docs-only STATUS commit sits on top,
+  no new gate.
+
+**Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
+replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
+New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.

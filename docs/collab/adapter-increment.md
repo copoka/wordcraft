@@ -599,3 +599,27 @@ per-user inverses behind the window's Undo and Redo, so a live room edits per us
   engine's own Undo still runs with no room attached.
 
 Gate: `cargo xtask ci` on the build host; `.github` untouched; the `craft-live` pin stays `bd573ed6`.
+
+## The thirteenth increment: a typed run is one Undo step in a room (2026-12-13)
+
+The twelfth increment made Undo per user; this one makes it step like single-user mode: a run of
+keystrokes is one step, and a peer's edit, a caret move, another command or a pause ends it.
+
+- **The run.** `Collab` now keeps undo and redo as `Step`s (inverses plus whether the step ends in
+  open typing and when its newest command landed). `bridge_command` takes the engine's typing gate
+  sampled before the command (`continues`): a `text.insert` that continues it appends its inverses
+  to the newest step instead of pushing a new one, with the offsets resolved at their own edits as
+  before. A command that is not typing, a caret move (the engine closes its group), a pause longer
+  than `TYPING_PAUSE_MS` and a new command after an undo each start a new step.
+- **A peer's edit ends it.** A delivery that `collab::sync` applies closes the run; a peer edit
+  that arrives inside the same submission as a keystroke is caught by `DocSession::version()`
+  moving further than the command's own edits, so that keystroke starts its own step even when no
+  frame synced first. Only this peer's inverses are stored, so Undo still reverts nothing of a
+  peer's.
+- **Unchanged.** Single-user windows never take this path; with no room the engine's typing group
+  and Undo answer as before. `edit.repeat` stays refused in a room.
+- **The cases.** Five window cases on the in-process relay: a three-keystroke run is one Undo and
+  one Redo, the peer's line stays and the room converges; a synced peer edit ends the run; a peer
+  edit inside the same batch ends it; a pause ends it; a caret move ends it.
+
+Gate: `cargo xtask ci` on the build host; `.github` untouched; the `craft-live` pin stays `bd573ed6`.

@@ -669,3 +669,33 @@ cycle: merge → host gate → push to the fork.
 mergeable; new `origin/main` drift keeps the cycle: merge → host gate → push to the fork. (3) A
 bridged command is one undo step, so typing takes a few Undos where single-user groups a run;
 group consecutive own text edits if Word parity asks.
+
+### 5.105 A typed run is one Undo step in a room (2026-12-13, 16:5xZ)
+
+- **What moved.** The thirteenth increment (`docs/collab/adapter-increment.md`). `Collab` stores
+  undo and redo as steps (inverses, an open-typing flag, the newest command's stamp).
+  `bridge_command` takes the engine's typing gate sampled before the command: a `text.insert`
+  that continues the open group appends its inverses to the newest step instead of pushing a new
+  one, so one Undo takes the typed run back, as single-user mode does. A caret move, another
+  command, a pause longer than `TYPING_PAUSE_MS` and a new command after an undo each start a
+  step; a peer's delivery that `collab::sync` applies closes the run, and a peer edit that lands
+  inside the same submission as a keystroke is caught by `DocSession::version()` moving further
+  than the command's own edits. Only this peer's inverses are stored, so Undo still reverts
+  nothing of a peer's; a window without a room keeps the engine's single-user stack, and
+  `edit.repeat` stays refused in a room.
+- **Tests.** Five window cases on the in-process relay: a three-keystroke run is one Undo and one
+  Redo while the peer's line stays and the room converges; a synced peer edit ends the run; a
+  peer edit inside the same batch ends it; a pause ends it; a caret move ends it. Targeted
+  `cargo test -p wordcraft-ui-egui collab::` green (16 passed).
+- **Gate** (host `agents`, env as §5.104, `umask 022`, `CARGO_INCREMENTAL=0`, `-j 4`). Full
+  `cargo xtask ci` 9/9: 7324 tests run, 7324 passed, 8 skipped
+  (`wordcraft-gate-inc13.log`). `.github` untouched; pin `craft-live bd573ed6`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`) and `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; the app-side increment lives on truth.
+- **Artifact.** `.craft/artifacts/20261213/wordcraft-inc13-typing-run-20261213.md`.
+
+**Next.** (1) Re-pin `craft-live` to the `#8139` merge commit in its own change
+(`all-repin-craft-libs-merge-20261212`, by 2026-12-19). (2) Keep `#10743`/`#7747`/`#10081`
+mergeable; new `origin/main` drift keeps the cycle: merge → host gate → push to the fork.
+(3) A formatting command or a paste still starts its own step; group a formatting run only if
+Word parity asks.

@@ -108,7 +108,20 @@ impl DocSession {
         let join = transport.join(role, Some(since))?;
         let ids = ids.rebind(join.replica);
         let base = doc.clone();
-        let mut session = DocSession { doc, ids, base, peer: peer.to_owned(), role, version: since, cabinet_etag: None, transport };
+        let mut session = DocSession {
+            doc,
+            ids,
+            base,
+            peer: peer.to_owned(),
+            role,
+            version: since,
+            cabinet_etag: None,
+            crdt_version: join.crdt_version,
+            crdt_pending: join.crdt_replay,
+            comment_seq: 0,
+            part_seq: 0,
+            transport,
+        };
         session.apply(&join.replay)?;
         session.ensure_current(join.version)?;
         Ok(session)

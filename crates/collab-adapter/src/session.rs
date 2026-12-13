@@ -29,7 +29,10 @@ use wordcraft_doc::{Block, Comment, Document, ListKind, Paragraph, Path, Revisio
 
 use crate::edit::{CommentAnchor, Edit, apply, column_cells_created};
 use crate::ids::{BlockId, IdMap, block_node_paths, row_paths};
-use crate::seam::{CommitRefusal, CommitRefusalCode, Committed, CrdtDelivery, Delivery, Lease, Peer, Recovered, Refusal, RefusalCode, Role, Session};
+use crate::seam::{
+    CommitRefusal, CommitRefusalCode, Committed, CrdtDelivery, Cursor, Delivery, Lease, Peer, Presence, Recovered, Refusal, RefusalCode, Role,
+    Session,
+};
 
 /// Who wrote a comment: the fields RFC-0020 carries with it in a deployment (the session's own
 /// identity and clock). Grouped so [`DocSession::add_comment`] keeps a readable signature.
@@ -568,8 +571,18 @@ impl DocSession {
     }
 
     /// Tell the session where this peer is. Allowed to a viewer, never journalled.
-    pub fn set_caret(&mut self, at: Option<&str>) -> Result<(), Refusal> {
-        self.transport.publish_presence(at.map(str::to_owned))
+    pub fn set_presence(&mut self, presence: Presence) -> Result<(), Refusal> {
+        self.transport.publish_presence(presence)
+    }
+
+    /// Publish a collapsed caret in `block` at byte `offset`.
+    pub fn set_caret(&mut self, block: BlockId, offset: usize) -> Result<(), Refusal> {
+        self.set_presence(Presence::caret(block, offset))
+    }
+
+    /// Publish a selection from `anchor` to `focus`; the focus is the caret.
+    pub fn set_selection(&mut self, anchor: Cursor, focus: Cursor) -> Result<(), Refusal> {
+        self.set_presence(Presence::selection(anchor, focus))
     }
 
     /// Text an acknowledged structural edit orphaned, handed back to this peer.
@@ -691,7 +704,7 @@ mod review_round_tests {
             Ok(self.tail.clone())
         }
 
-        fn publish_presence(&mut self, _at: Option<String>) -> Result<(), Refusal> {
+        fn publish_presence(&mut self, _presence: Presence) -> Result<(), Refusal> {
             Ok(())
         }
 

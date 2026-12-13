@@ -11,7 +11,7 @@ use wordcraft_collab_adapter::contract::ContractSession;
 use wordcraft_collab_adapter::edit::{Edit, EditError, FormatPatch};
 use wordcraft_collab_adapter::ids::{BlockId, IdMap, block_node_paths};
 use wordcraft_collab_adapter::relay::MockRelay;
-use wordcraft_collab_adapter::seam::{CommitRefusalCode, RefusalCode, Role, Session};
+use wordcraft_collab_adapter::seam::{CommitRefusalCode, Cursor, Presence, RefusalCode, Role, Session};
 use wordcraft_collab_adapter::session::{CommentDraft, DocSession};
 use wordcraft_collab_adapter::{ElementId, ReplicaId, TextId, TextOp};
 use wordcraft_doc::props::CharProps;
@@ -204,13 +204,19 @@ fn a_viewer_is_refused_at_the_seam_and_at_the_backend() {
     let at_backend = raw.submit(Edit::InsertText { block, at: 0, text: "x".into() }, 0).expect_err("the relay refuses a viewer");
     assert_eq!(at_backend.code, RefusalCode::ReadOnly);
 
-    // Presence is allowed without edit permission and is latest-wins per peer.
-    viewer.set_caret(Some("para 1")).expect("a viewer shows a caret");
-    viewer.set_caret(Some("para 1, word 3")).expect("the new position replaces the old one");
+    // Presence is allowed without edit permission and is latest-wins per peer. A selection is a
+    // pair of ids-and-offsets, so a peer's range stays on its paragraph when blocks move.
+    viewer.set_presence(Presence::caret(block, 0)).expect("a viewer shows a caret");
+    viewer
+        .set_presence(Presence::selection(Cursor { block, offset: 0 }, Cursor { block, offset: 3 }).with_color("#2ca02c"))
+        .expect("the new position replaces the old one");
     let peers = editor.peers();
     let seen = peers.iter().find(|peer| peer.id == "viewer").expect("the viewer is in the participant list");
     assert_eq!(seen.role, Role::Viewer);
-    assert_eq!(seen.at.as_deref(), Some("para 1, word 3"));
+    assert_eq!(seen.presence.at, Some(block));
+    assert_eq!(seen.presence.caret, Some(Cursor { block, offset: 3 }), "the focus is the caret");
+    assert_eq!(seen.presence.selection, Some((Cursor { block, offset: 0 }, Cursor { block, offset: 3 })));
+    assert_eq!(seen.presence.color.as_deref(), Some("#2ca02c"));
     assert!(!viewer.text().contains('x'));
 
     editor.submit(Edit::InsertText { block, at: 0, text: "edit ".into() }).expect("an editor writes");

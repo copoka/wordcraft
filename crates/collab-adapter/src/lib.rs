@@ -75,7 +75,8 @@ pub use edit::{CommentAnchor, CommentEntry, Edit, EditError, Effect, FormatPatch
 pub use ids::{BlockId, IdMap};
 pub use relay::{MockCabinet, MockClient, MockRelay};
 pub use seam::{
-    Accepted, CommitRefusal, CommitRefusalCode, Committed, CrdtDelivery, Delivery, Join, Lease, Peer, Recovered, Refusal, RefusalCode, Role, Session,
+    Accepted, CommitRefusal, CommitRefusalCode, Committed, CrdtDelivery, Cursor, Delivery, Join, Lease, Peer, Presence, Recovered, Refusal,
+    RefusalCode, Role, Session,
 };
 pub use session::DocSession;
 pub use texts::{TEXT_UPDATE_KIND, TextStore, TextUpdate, TextUpdateError, decode_text_update, encode_text_update};

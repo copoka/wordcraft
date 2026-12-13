@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use wordcraft_collab_adapter::edit::{Edit, apply};
 use wordcraft_collab_adapter::ids::{BlockId, IdMap};
 use wordcraft_collab_adapter::relay::MockRelay;
-use wordcraft_collab_adapter::seam::{CommitRefusalCode, Refusal, RefusalCode, Role, Session};
+use wordcraft_collab_adapter::seam::{CommitRefusalCode, Cursor, Presence, Refusal, RefusalCode, Role, Session};
 use wordcraft_collab_adapter::session::{CommentDraft, DocSession};
 use wordcraft_doc::para::NoteKind;
 use wordcraft_doc::props::CharProps;
@@ -144,26 +144,43 @@ fn inverse_of(session: &DocSession, edit: &Edit) -> Edit {
     apply(&mut doc, &mut ids, edit).expect("the probe applies").inverse
 }
 
-/// Presence: four peers with their roles, a caret per peer, latest-wins across replicas.
+/// Presence: four peers with their roles, a caret (one a selection) each, a colour, latest-wins.
+///
+/// The positions are named by the session's block ids, the same ids the edits use, so a peer's
+/// caret stays on its paragraph when somebody above it inserts a block. The app maps the id to a
+/// path of the replica it holds and draws the range there.
 fn presence(owner: &mut DocSession, alice: &mut DocSession, bob: &mut DocSession, viewer: &mut DocSession) -> f64 {
     let started = Instant::now();
-    alice.set_caret(Some("main.xml:shared")).expect("alice publishes a caret");
-    bob.set_caret(Some("main.xml:table")).expect("bob publishes a caret");
-    viewer.set_caret(Some("main.xml:intro")).expect("the viewer publishes a caret");
-    owner.set_caret(Some("main.xml:title")).expect("the owner publishes a caret");
+    let shared = alice.ids.id_at(SHARED).expect("the shared paragraph has an id");
+    let table = first_table(&bob.doc, &bob.ids);
+    let intro = viewer.ids.id_at(0).expect("the first paragraph has an id");
+    let title = owner.ids.id_at(0).expect("the title paragraph has an id");
+    alice.set_presence(Presence::caret(shared, 5).with_color("#1f77b4")).expect("alice publishes a caret");
+    bob.set_presence(Presence::selection(Cursor { block: shared, offset: 0 }, Cursor { block: shared, offset: 3 }).with_color("#d62728"))
+        .expect("bob publishes a selection");
+    viewer.set_presence(Presence::caret(intro, 0)).expect("the viewer publishes a caret");
+    owner.set_presence(Presence::caret(title, 0)).expect("the owner publishes a caret");
     let peers = bob.peers();
     assert_eq!(peers.len(), 4, "four peers in the room: {peers:?}");
-    let caret = |id: &str| peers.iter().find(|peer| peer.id == id).and_then(|peer| peer.at.clone());
-    let role = |id: &str| peers.iter().find(|peer| peer.id == id).map(|peer| peer.role);
-    assert_eq!(role("dana"), Some(Role::Owner));
-    assert_eq!(role("alice"), Some(Role::Editor));
-    assert_eq!(role("bob"), Some(Role::Editor));
-    assert_eq!(role("victor"), Some(Role::Viewer));
-    assert_eq!(caret("victor").as_deref(), Some("main.xml:intro"));
-    viewer.set_caret(Some("main.xml:table")).expect("a viewer may move their caret");
+    let peer = |id: &str| peers.iter().find(|peer| peer.id == id).expect("the peer is in the room");
+    assert_eq!(peer("dana").role, Role::Owner);
+    assert_eq!(peer("alice").role, Role::Editor);
+    assert_eq!(peer("bob").role, Role::Editor);
+    assert_eq!(peer("victor").role, Role::Viewer);
+    assert_eq!(peer("victor").presence.at, Some(intro));
+    assert_eq!(peer("alice").presence.caret, Some(Cursor { block: shared, offset: 5 }));
+    assert_eq!(peer("alice").presence.color.as_deref(), Some("#1f77b4"), "the colour the host assigned travels with the presence");
+    assert_eq!(
+        peer("bob").presence.selection,
+        Some((Cursor { block: shared, offset: 0 }, Cursor { block: shared, offset: 3 })),
+        "a selection is drawn from its anchor to its focus"
+    );
+    viewer.set_presence(Presence::caret(table, 2)).expect("a viewer may move their caret");
     let moved = alice.peers();
-    assert_eq!(moved.iter().find(|peer| peer.id == "victor").and_then(|peer| peer.at.as_deref()), Some("main.xml:table"), "the caret is latest-wins");
-    assert_eq!(alice.peers().iter().find(|peer| peer.id == "alice").and_then(|peer| peer.at.as_deref()), Some("main.xml:shared"));
+    let victor = moved.iter().find(|peer| peer.id == "victor").expect("the viewer is still in the room");
+    assert_eq!(victor.presence.at, Some(table), "the caret is latest-wins");
+    assert_eq!(victor.presence.caret, Some(Cursor { block: table, offset: 2 }));
+    assert_eq!(alice.peers().iter().find(|peer| peer.id == "alice").and_then(|peer| peer.presence.caret), Some(Cursor { block: shared, offset: 5 }));
     ms(started.elapsed())
 }
 

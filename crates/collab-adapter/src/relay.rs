@@ -32,7 +32,8 @@ use wordcraft_doc::Document;
 use crate::edit::{Edit, EditError, Scope, apply, replacement_scopes};
 use crate::ids::{BlockId, IdMap};
 use crate::seam::{
-    Accepted, CommitRefusal, CommitRefusalCode, Committed, CrdtDelivery, Delivery, Join, Lease, Peer, Recovered, Refusal, RefusalCode, Role, Session,
+    Accepted, CommitRefusal, CommitRefusalCode, Committed, CrdtDelivery, Delivery, Join, Lease, Peer, Presence, Recovered, Refusal, RefusalCode,
+    Role, Session,
 };
 
 /// The cabinet session a plain [`MockRelay::connect`] peer belongs to: the cases that do not
@@ -233,13 +234,13 @@ impl Session for MockClient {
         Ok(lock(&self.room)?.crdt_after(since))
     }
 
-    fn publish_presence(&mut self, at: Option<String>) -> Result<(), Refusal> {
+    fn publish_presence(&mut self, presence: Presence) -> Result<(), Refusal> {
         if !self.started {
             return Err(Refusal::new(RefusalCode::Resync, "the peer has not joined a session"));
         }
         let mut room = lock(&self.room)?;
         room.touch_lease(&self.peer);
-        room.presence.insert(self.peer.clone(), at);
+        room.presence.insert(self.peer.clone(), presence);
         Ok(())
     }
 
@@ -365,7 +366,7 @@ struct Room {
     /// formatting or list edit names, or the table a positional row/column edit names.
     locks: BTreeMap<Scope, u64>,
     roles: BTreeMap<String, Role>,
-    presence: BTreeMap<String, Option<String>>,
+    presence: BTreeMap<String, Presence>,
     replicas: BTreeMap<String, u8>,
     recovered: BTreeMap<String, Vec<Recovered>>,
     /// The cabinet session each peer's token names.
@@ -474,7 +475,10 @@ impl Room {
     }
 
     fn peers(&self) -> Vec<Peer> {
-        self.roles.iter().map(|(id, role)| Peer { id: id.clone(), role: *role, at: self.presence.get(id).cloned().flatten() }).collect()
+        self.roles
+            .iter()
+            .map(|(id, role)| Peer { id: id.clone(), role: *role, presence: self.presence.get(id).cloned().unwrap_or_default() })
+            .collect()
     }
 
     fn submit(&mut self, peer: &str, edit: Edit, base: u64) -> Result<Accepted, Refusal> {

@@ -51,6 +51,52 @@ impl Role {
     }
 }
 
+/// A point in the text a peer's presence names: one block and a byte offset in its stored text.
+///
+/// The block is a session id ([`BlockId`]), so it stays with the node when another edit moves it,
+/// and the relay carries it opaquely. An offset is the byte offset the adapter's edits already use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    pub block: BlockId,
+    /// UTF-8 byte offset in the block's stored text.
+    pub offset: usize,
+}
+
+/// Where a peer is working right now, as the application's panel and page draw it.
+///
+/// Ephemeral and latest-wins: the whole value replaces the previous one from the same peer, is
+/// never journalled and never enters the document. The seam does not interpret it beyond the ids
+/// it already names; a word processor knows a paragraph, a spreadsheet a cell.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Presence {
+    /// The block the peer is in, when the session knows only that much.
+    pub at: Option<BlockId>,
+    /// The caret's block and offset.
+    pub caret: Option<Cursor>,
+    /// The selection's anchor and focus when it is not collapsed; `caret` is the focus.
+    pub selection: Option<(Cursor, Cursor)>,
+    /// A colour the host assigned the peer (`#rrggbb`), so the panel and the page agree.
+    pub color: Option<String>,
+}
+
+impl Presence {
+    /// A collapsed caret in `block` at `offset`.
+    pub fn caret(block: BlockId, offset: usize) -> Presence {
+        Presence { at: Some(block), caret: Some(Cursor { block, offset }), ..Presence::default() }
+    }
+
+    /// A selection from `anchor` to `focus`; the focus is the caret.
+    pub fn selection(anchor: Cursor, focus: Cursor) -> Presence {
+        Presence { at: Some(focus.block), caret: Some(focus), selection: Some((anchor, focus)), ..Presence::default() }
+    }
+
+    /// The same presence carrying `color`.
+    pub fn with_color(mut self, color: impl Into<String>) -> Presence {
+        self.color = Some(color.into());
+        self
+    }
+}
+
 /// Somebody else in the document right now.
 ///
 /// Ephemeral and latest-wins: the position replaces the previous one from the same peer, is never
@@ -60,8 +106,8 @@ pub struct Peer {
     /// The session's own identifier, stable while it is connected.
     pub id: String,
     pub role: Role,
-    /// Where they are working, when the session says. A word processor knows the paragraph.
-    pub at: Option<String>,
+    /// Where they are working, when the session says.
+    pub presence: Presence,
 }
 
 /// Why a submission was refused.
@@ -294,8 +340,8 @@ pub trait Session {
     /// point it asked for is refused [`RefusalCode::Resync`] and joins from the document instead.
     fn crdt_updates(&mut self, since: u64) -> Result<Vec<CrdtDelivery>, Refusal>;
 
-    /// Publish this peer's position. Allowed without edit permission, never journalled.
-    fn publish_presence(&mut self, at: Option<String>) -> Result<(), Refusal>;
+    /// Publish this peer's presence. Allowed without edit permission, never journalled.
+    fn publish_presence(&mut self, presence: Presence) -> Result<(), Refusal>;
 
     /// Who is in the document, this peer included.
     fn peers(&self) -> Vec<Peer>;

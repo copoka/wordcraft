@@ -216,6 +216,28 @@ fn a_viewer_is_refused_at_the_seam_and_at_the_backend() {
 }
 
 #[test]
+fn a_joiner_from_a_snapshot_keeps_the_ids_of_created_nodes() {
+    let base = document(&["one", "two"]);
+    let relay = MockRelay::new(base.clone());
+    let mut alice = attach(&relay, "alice", Role::Editor, &base);
+    let minted = alice.insert_paragraph(None, "made after the base file").expect("alice inserts a paragraph");
+    let head = relay.head();
+
+    // The joiner gets the relay's document and identity map at the head version, not the base
+    // file: the paragraph alice created is addressed by the id she minted, and the tail is empty.
+    let snapshot = relay.document().expect("the room");
+    let ids = relay.ids().expect("the relay map");
+    let mut carol = DocSession::attach_at("carol", Role::Editor, snapshot, ids, head, Box::new(relay.connect("carol"))).expect("the snapshot join");
+    assert_eq!(carol.version(), head);
+    assert_eq!(carol.text(), alice.text());
+
+    carol.submit(Edit::InsertText { block: minted, at: 0, text: "carol ".into() }).expect("carol addresses the created paragraph");
+    alice.sync().expect("alice syncs");
+    assert!(alice.text().contains("carol made after the base file"), "the id survived the snapshot: {}", alice.text());
+    assert_eq!(alice.text(), carol.text());
+}
+
+#[test]
 fn a_hundred_page_document_round_trips_through_docx_with_its_unmodelled_part() {
     // A part the model does not read: a custom XML part is related from the main part, kept
     // verbatim on open and written back unchanged. Nothing in the adapter re-encodes it.

@@ -69,6 +69,24 @@ impl DocSession {
         Ok(session)
     }
 
+    /// Join from a snapshot of the room at `version`, replaying only the journal tail.
+    ///
+    /// A large document is not rebuilt from the base file on every join: the relay hands the
+    /// joiner its stored snapshot — the document model and the identity map at `version` — and
+    /// the operations after it. The map is the relay's, so nodes created since the base file keep
+    /// the ids an edit still names; [`IdMap::rebind`] moves it onto the replica the relay grants
+    /// this peer. `since` is the snapshot's version; a relay that cannot serve the point refuses
+    /// [`RefusalCode::Resync`].
+    pub fn attach_at(peer: &str, role: Role, doc: Document, ids: IdMap, since: u64, mut transport: Box<dyn Session>) -> Result<DocSession, Refusal> {
+        let join = transport.join(role, Some(since))?;
+        let ids = ids.rebind(join.replica);
+        let base = doc.clone();
+        let mut session = DocSession { doc, ids, base, peer: peer.to_owned(), role, version: since, cabinet_etag: None, transport };
+        session.apply(&join.replay)?;
+        session.ensure_current(join.version)?;
+        Ok(session)
+    }
+
     /// What this peer is called in the session.
     pub fn peer(&self) -> &str {
         &self.peer

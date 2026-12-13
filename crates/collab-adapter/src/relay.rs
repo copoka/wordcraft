@@ -98,6 +98,12 @@ impl MockRelay {
         room(&self.room).ok().map(|room| room.doc.clone())
     }
 
+    /// The identity map at the room's current version: the half of a snapshot that names the
+    /// nodes created since the base document, so a joining peer never renumbers them by order.
+    pub fn ids(&self) -> Option<IdMap> {
+        room(&self.room).ok().map(|room| room.ids.clone())
+    }
+
     /// The sequence number of the last sequenced edit.
     pub fn head(&self) -> u64 {
         room(&self.room).map(|room| room.head).unwrap_or(0)

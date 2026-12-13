@@ -13,6 +13,7 @@ wordcraft-docx = { workspace = true }
 
 [dev-dependencies]
 craft-zip = { workspace = true }
+serde_json = { workspace = true }
 wordcraft-engine = { workspace = true }
 
 [lints]

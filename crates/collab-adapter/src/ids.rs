@@ -88,6 +88,19 @@ impl IdMap {
         self.replica
     }
 
+    /// The same map for a peer of `replica`: every node keeps its id, and the peer mints only
+    /// from its own slice. The counter resumes past any id of that slice the snapshot already
+    /// holds, so a node the peer made before the snapshot is never handed out again.
+    ///
+    /// A snapshot join carries the relay's map (built on the base document and grown by the
+    /// journal) instead of renumbering the room from scratch: a document order cannot name the
+    /// nodes an edit created.
+    pub fn rebind(&self, replica: u8) -> IdMap {
+        let mut map = IdMap { by_path: self.by_path.clone(), by_id: self.by_id.clone(), replica, next: 0 };
+        map.next = map.by_id.keys().filter_map(|id| map.within_slice(*id)).map(|within| within.saturating_add(1)).max().unwrap_or(0);
+        map
+    }
+
     /// Mint an id for a node this peer creates.
     ///
     /// The counter never runs backwards, so a removed node's id is never handed out again: a

@@ -396,3 +396,40 @@ New `origin/main` drift keeps the cycle: merge → host gate → push to the for
 **Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
 replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
 New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.
+
+### 5.96 TASK §8 big document: 219 pages in a room of three (2026-12-13)
+
+- **What moved.** New `crates/collab-adapter/tests/big_doc.rs`, gated on `CRAFT_BIG_DOC=1` (without
+  it the test prints `skipped` and returns, so the ordinary run pays nothing). The fixture is a
+  `.docx` of 3200 long paragraphs, 80 3×3 tables, a real bulleted list and a referenced footnote
+  story — 3281 body blocks, 219 pages, 23 366 bytes — written, read back and put in a room.
+- **Snapshot join.** `DocSession::attach_at` joins from the relay's snapshot at a version and
+  replays only the tail; `IdMap::rebind` moves the relay's identity map onto the joiner's replica
+  so nodes an edit created since the base file keep their ids, and `MockRelay::ids` exposes that
+  half of the snapshot. The conformance case `a_joiner_from_a_snapshot_keeps_the_ids_of_created_nodes`
+  covers it in the ungated run.
+- **Scenario.** alice and bob type and edit structure; carol joins by snapshot at the head; all
+  three type into one paragraph (a stale submission syncs and rebuilds the offset); three
+  paragraphs are inserted and two removed across the session, a row inserted twice (once before the
+  snapshot) and one removed; a 120-edit per-user history is undone 80 steps while bob's own
+  paragraph survives; bob reconnects and replays exactly the two operations he missed.
+- **Numbers** (`CRAFT_BIG_DOC=1 cargo test -p wordcraft-collab-adapter --test big_doc -- --nocapture
+  --test-threads=1`, host `agents`, debug test profile, one thread for honest RSS):
+
+  `BIG_DOC paragraphs=3200 blocks=3281 pages=219 docx_bytes=23366 docx_ms=186.6 join_ms=6.257
+  snapshot_bytes=852559 snapshot_chunks=7 snapshot_ms=18.9 join_snapshot_ms=4.082 type_ms=0.3
+  sync_calls=26 sync_ms=53.6 sync_max_ms=4.8 struct_ms=91.1 history_ops=120 history_ms=207.8
+  undo_steps=80 undo_ms=3.7 reconnect_ms=0.054 max_edit_bytes=678 frame_limit=1048576
+  peak_rss_mib=133.0 baseline_rss_mib=8.2`
+
+  The model snapshot splits into 7 `Seed` chunks of 128 KiB, four to a 1 MiB frame; the largest
+  submitted operation is 678 bytes. Numbers and the measured scope are in
+  `.craft/artifacts/20261213/wordcraft-big-doc-20261213.md`.
+- **Gate (host `agents`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`, `CARGO_BUILD_JOBS=4`).**
+  Full `cargo xtask ci` passed 9/9 (fmt, clippy, test, i18n-report, language, doctest, assets,
+  layers, wasm; `wordcraft-gate-20261213a.log`). `.github` and the craft-libs pins are untouched;
+  `#7747` head `781d6e47b` and `#10081` head `942887369` stay open and mergeable.
+
+**Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
+replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
+New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.

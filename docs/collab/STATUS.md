@@ -422,6 +422,35 @@ New `origin/main` drift keeps the cycle: merge → host gate → push to the for
   9/9 (fmt, clippy, test, i18n-report, language, doctest, assets, layers, wasm;
   output: `CI summary: all 9 steps passed`). `.github` and pins untouched; `#7747`/`#10081` unchanged.
 
-**Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
-replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.
-New `origin/main` drift keeps the cycle: merge → host gate → push to the fork truth.
+
+### 5.97 The contract half is an open PR; the workflow-scoped push item is gone (2026-12-13, 02:3xZ)
+
+- **What the blocker really was.** The Next block asked for a human push of
+  `feat/collab-adapter-contract-pr` with `workflow` scope. Both halves of that were wrong: the
+  branch (`f4703905e`) predates `texts.rs`, and the guard is not the credential — the fork deploy
+  key authenticates (`Hi copoka/wordcraft!`), but GitHub refuses a push whose range edits
+  `.github/workflows/*`, whichever key or token layer carries it. Pushing `70e83f837` (the
+  contract line with `main` merged, `.github` already equal to `main`) was refused for that
+  reason; a commit that leaves `.github` alone pushes normally.
+- **The pushable line.** `feat/collab-adapter-contract-pr` rebuilt as `#7747`'s head `781d6e47b`
+  plus `9e155f1a1`: `contract.rs`, `texts.rs`, `lib.rs`, the conformance cases,
+  `adapter-increment.md` and the `craft-live` pin with its lock entry — 7 files, +1026/−11,
+  `.github` untouched. The pin sits in the crate's own manifest, so the workspace `Cargo.toml`
+  stops conflicting with `main`; that conflict was the PR's only `dirty` reason.
+- **Gate (host `agents`, `umask 022`, `CARGO_BUILD_JOBS=4`).** Full `cargo xtask ci` 9/9 on
+  `2ce8b40d3`; after the manifest move, `fmt --all --check`, `cargo metadata --locked`, clippy
+  `-p wordcraft-collab-adapter --all-targets -- -D warnings`, and the crate's tests: 79 unit and
+  25 conformance passed.
+- **PR.** `#10743` open, `mergeable=true`, `mergeable_state=unstable` (the fork runs no Actions),
+  13 files, +7859/−0, no `.github` file in the diff. `#7747` (`781d6e47b`) and `#10081`
+  (`942887369`) stay mergeable; `#7747`'s head is not rewritten — the new PR is that head plus
+  one commit, so landing it makes `#7747` redundant.
+- **Demoted.** `f4703905e` (no `texts.rs`) and `70e83f837` (unpushable range) stay as backup refs;
+  truth `collab/integration` `db932823b` is untouched. A branch cut from the truth line cannot be
+  a clean PR: its drift merges keep `.github` on the branch side, and those workflow edits would
+  show up in the diff. The Next blocks of §5.89–§5.96 are superseded by this one.
+
+**Next.** Re-pin `craft-live` to the `#8139` merge commit in its own change; then the §5.1
+acceptance run and the next increments from `adapter-increment.md`. Keep `#10743`, `#7747` and
+`#10081` merge-ready, and on every pass merge new `origin/main` drift into the truth line
+(merge → host gate → push to the fork). No step on this line waits for a credential-scoped push.

@@ -198,6 +198,12 @@ impl WordApp {
     /// Run a command for a script or an agent (control channel, MCP bridge): never asks first.
     /// UI-level commands (`ui.*`) are handled here, the rest by the engine.
     pub fn execute(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        // Undo and Redo restore a whole earlier document; a live room's edits are per user, so this
+        // window refuses them until the adapter's inverses are wired, rather than diverge.
+        if let Some(refusal) = crate::collab::undo_refusal(self, id) {
+            self.status(refusal.clone());
+            return Err(refusal);
+        }
         // A read-only room refuses a document edit before the engine runs it; a viewer's own
         // presence, view and settings commands stay local ([`crate::collab::viewer_refusal`]).
         if let Some(refusal) = crate::collab::viewer_refusal(self, id) {
@@ -389,7 +395,19 @@ impl WordApp {
         let composing_before = !self.canvas.ime_preedit.is_empty();
         let old_path = self.session.path.clone();
         let stroke_history_keeps_view = self.stroke_history_keeps_view(id, &params);
+        // A live room carries the document: the command runs on the window's copy, then its effect
+        // is submitted as the adapter's edits and the window shows the replica's document. Snapshot
+        // the starting document (a cheap shared-clone) only when the effect has to travel.
+        let bridge = crate::collab::bridgeable(self, id);
+        let bridge_before = bridge.then(|| self.session.doc.clone());
         let r = if self.ime_origin { self.session.run_ime(id, &params) } else { self.session.run(id, &params) };
+        if let Some(before) = bridge_before
+            && r.is_ok()
+            && let Err(refusal) = crate::collab::bridge_command(self, &before, id)
+        {
+            self.status(refusal.clone());
+            return Err(refusal);
+        }
         // Only the engine's no-content result can fall back. Protection and insertion failures
         // still report their own error, and the empty paste did not create an undo step.
         if bitmap_if_empty

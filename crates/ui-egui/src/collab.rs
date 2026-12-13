@@ -7,10 +7,12 @@
 //! the participants panel with each peer's role and colour, remote carets and selections on the
 //! page, the viewer's UI lock, and the owner's Commit button.
 //!
-//! What is wired here is the read/presence/role half of the window. The adapter's document edits
-//! are proven at the seam; carrying a local engine command into an [`crate::collab::Session`]
-//! submission is the next increment (`docs/collab/adapter-increment.md`), so an attached editor
-//! still edits this replica's document and the panel does not claim more.
+//! What is wired here is the whole window half: the read/presence/role controls, and the document
+//! itself. A command that changes the document runs on the window's copy and its effect is
+//! submitted as the adapter's edits (`bridge_command`), while the result of every delivery is
+//! copied back into the window (`sync`), so an attached editor's typing replicates and a viewer
+//! reads a peer's text without being able to write. The seam remains the proven headless one; this
+//! module only connects the engine's command surface to it.
 //!
 //! The panel is plain data ([`PanelView`]) drawn by [`panel_ui`], so kittest drives it without a
 //! room; the carets are resolved to screen shapes by [`caret_shapes`] from a layout, so a test
@@ -173,13 +175,91 @@ impl Collab {
 }
 
 /// Attach a live session to the window. The host (or a test) hands the transport; the window seeds
-/// it from the document it shows. Returns the refusal in words when the join fails.
+/// it from the document it shows and then shows the room's document, which carries whatever the
+/// join replayed. Returns the refusal in words when the join fails.
 pub fn attach(app: &mut WordApp, peer: &str, role: Role, transport: Box<dyn Transport>) -> Result<(), String> {
     let document = app.session.document_id();
     let session = Collab::attach(app.session.doc.clone(), document, peer, role, transport).map_err(|refusal| refusal.to_string())?;
+    // The room's document is the one the session applied its join to: replacing the window's copy
+    // with it is what makes a joiner see the room's text without re-seeding a second replica.
+    app.session.doc = session.session.doc.clone();
+    app.session.touch();
     app.collab = Some(session);
     app.session.prefs.collab.enabled = true;
     app.status(crate::i18n::fmt(tl!("Joined the collaboration session as {role}"), &[("role", role_name(role))]));
+    Ok(())
+}
+
+/// Take the deliveries the relay sequenced since the last frame and show their result in the window.
+///
+/// Returns how many operations were applied. The window's document is the replica's document: the
+/// session applies every edit through the document primitives, so copying the replica back is what
+/// puts a peer's typing on this page. Nothing is sent.
+pub fn sync(app: &mut WordApp) -> usize {
+    let Some(collab) = app.collab.as_mut() else { return 0 };
+    if collab.document != app.session.document_id() {
+        return 0;
+    }
+    match collab.session.sync() {
+        Ok(0) => 0,
+        Ok(changed) => {
+            collab.status = Status::Synchronized;
+            app.session.doc = collab.session.doc.clone();
+            app.session.touch();
+            changed
+        }
+        Err(refusal) => {
+            collab.status = Status::Failed(refusal.to_string());
+            0
+        }
+    }
+}
+
+/// Rejoin the room through a new transport, replaying only what this replica missed, and show the
+/// result. Returns the refusal in words when the rejoin fails.
+pub fn reconnect(app: &mut WordApp, transport: Box<dyn Transport>) -> Result<(), String> {
+    let Some(collab) = app.collab.as_mut() else { return Err("no live session".into()) };
+    collab.session.reconnect(transport).map_err(|refusal| refusal.to_string())?;
+    collab.status = Status::Synchronized;
+    app.session.doc = collab.session.doc.clone();
+    app.session.touch();
+    Ok(())
+}
+
+/// Carry the effect of a local command into the room.
+///
+/// The window already ran the command on its document; this compares the document it started from
+/// with the one it has now and submits the difference to the replica. On success the window shows
+/// the replica's document, which is the same text with the session's identities. When the
+/// difference cannot be carried (a comment, a revision, a list) the window is put back to the
+/// replica's document and the command is refused, so two replicas never quietly diverge.
+pub fn bridge_command(app: &mut WordApp, before: &Document, _id: &str) -> Result<(), String> {
+    let Some(collab) = app.collab.as_mut() else { return Ok(()) };
+    if collab.document != app.session.document_id() {
+        return Ok(());
+    }
+    if !collab.session.role().may_edit() {
+        app.session.doc = collab.session.doc.clone();
+        return Err(tl!("This session is read-only").to_owned());
+    }
+    let edits = match wordcraft_collab_adapter::diff::diff(before, &app.session.doc, &mut collab.session.ids) {
+        Ok(edits) => edits,
+        Err(error) => {
+            app.session.doc = collab.session.doc.clone();
+            return Err(crate::i18n::fmt(
+                tl!("The live session cannot carry this edit ({reason}); nothing was changed"),
+                &[("reason", &error.to_string())],
+            ));
+        }
+    };
+    for edit in edits {
+        if let Err(refusal) = collab.session.submit(edit) {
+            app.session.doc = collab.session.doc.clone();
+            return Err(crate::i18n::fmt(tl!("The live session refused this edit ({reason})"), &[("reason", &refusal.to_string())]));
+        }
+    }
+    app.session.doc = collab.session.doc.clone();
+    app.session.touch();
     Ok(())
 }
 
@@ -208,6 +288,12 @@ fn is_editing(app: &WordApp, id: &str) -> bool {
     app.session.registry.get(id).is_some_and(|spec| spec.mutates)
 }
 
+/// Whether a command's effect must travel to the room: a live session covers the shown document
+/// and the command changes the document.
+pub fn bridgeable(app: &WordApp, id: &str) -> bool {
+    is_live(app) && is_editing(app, id)
+}
+
 /// Refuse a document edit on a read-only session before the engine runs it.
 pub fn viewer_refusal(app: &WordApp, id: &str) -> Option<String> {
     let collab = app.collab.as_ref()?;
@@ -220,20 +306,26 @@ pub fn viewer_refusal(app: &WordApp, id: &str) -> Option<String> {
     Some(tl!("This session is read-only").to_owned())
 }
 
-/// Poll the session once per frame and publish this window's presence.
+/// Refuse a command this window cannot carry into a room yet: undo and redo restore a whole earlier
+/// document, which would also revert a peer's edits. They stay local to a single-user window; in a
+/// live room they are refused instead of silently diverging from the replica.
+pub fn undo_refusal(app: &WordApp, id: &str) -> Option<String> {
+    let collab = app.collab.as_ref()?;
+    if collab.document != app.session.document_id() {
+        return None;
+    }
+    matches!(id, "edit.undo" | "edit.undoTo" | "edit.redo" | "edit.repeat")
+        .then(|| tl!("Undo and Redo are not carried into a live session yet: they would revert a peer's edits").to_owned())
+}
+
+/// Poll the session once per frame, show what it applied and publish this window's presence.
 pub fn tick(app: &mut WordApp, ctx: &egui::Context) {
+    if sync(app) > 0 {
+        ctx.request_repaint();
+    }
     let Some(collab) = app.collab.as_mut() else { return };
     if collab.document != app.session.document_id() {
         return;
-    }
-    match collab.session.sync() {
-        Ok(changed) => {
-            collab.status = Status::Synchronized;
-            if changed > 0 {
-                ctx.request_repaint();
-            }
-        }
-        Err(refusal) => collab.status = Status::Failed(refusal.to_string()),
     }
     let now = craft::platform::clock::monotonic_ms();
     collab.publish_presence(&app.session.sel, now);
@@ -659,5 +751,48 @@ mod tests {
         assert!(is_live(&app), "the session covers the document the window shows");
         let attached = app.collab.as_ref().expect("attached");
         assert!(cursor_of(attached.session(), &Pos::body(0, 0)).is_some(), "the app's positions become session ids");
+    }
+
+    /// Two windows over one room: an editor's command becomes an edit the viewer's window shows,
+    /// and the viewer's own edit is refused before the engine writes.
+    #[test]
+    fn two_windows_one_document_an_edit_crosses_and_a_viewer_reads_it() {
+        let doc = Document::from_text("Hello");
+        let relay = MockRelay::new(doc.clone());
+        let mut alice = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        let mut victor = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        attach(&mut alice, "alice", Role::Editor, Box::new(relay.connect("alice"))).expect("the editor joins");
+        attach(&mut victor, "victor", Role::Viewer, Box::new(relay.connect("victor"))).expect("the viewer joins");
+
+        alice.run("text.insert", serde_json::json!({"text": "Hi "})).expect("the editor types");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "Hi Hello", "the editor's own command lands in the room");
+
+        assert!(sync(&mut victor) > 0, "the viewer's frame takes the delivery");
+        assert_eq!(victor.session.doc.plain_text(StoryRef::Body), "Hi Hello", "the viewer sees the editor's text");
+
+        let before = victor.session.doc.plain_text(StoryRef::Body);
+        let refused = victor.run("text.insert", serde_json::json!({"text": "x"})).expect_err("a viewer does not write");
+        assert!(refused.contains("read-only"), "{refused}");
+        assert_eq!(victor.session.doc.plain_text(StoryRef::Body), before, "nothing was edited");
+    }
+
+    /// A window that drops its transport and rejoins replays exactly what it missed and shows it.
+    #[test]
+    fn a_reconnected_window_replays_the_edits_it_missed() {
+        let doc = Document::from_text("Hello");
+        let relay = MockRelay::new(doc.clone());
+        let mut alice = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        let mut bob = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        attach(&mut alice, "alice", Role::Editor, Box::new(relay.connect("alice"))).expect("alice joins");
+        attach(&mut bob, "bob", Role::Editor, Box::new(relay.connect("bob"))).expect("bob joins");
+
+        alice.run("text.insert", serde_json::json!({"text": "A"})).expect("alice types");
+        // Bob drops the room before taking the edit and rejoins through a fresh handle.
+        reconnect(&mut bob, Box::new(relay.connect("bob"))).expect("bob rejoins");
+        assert_eq!(bob.session.doc.plain_text(StoryRef::Body), "AHello", "the rejoin replays the edit bob missed");
+
+        alice.run("text.insert", serde_json::json!({"text": "B"})).expect("alice types again");
+        assert!(sync(&mut bob) > 0, "bob takes the next delivery");
+        assert_eq!(bob.session.doc.plain_text(StoryRef::Body), alice.session.doc.plain_text(StoryRef::Body), "and stays current");
     }
 }

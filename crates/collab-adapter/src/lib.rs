@@ -63,6 +63,7 @@
 //! or reordered entry leaves the state where it was.
 
 pub mod contract;
+pub mod diff;
 pub mod edit;
 pub mod ids;
 pub mod relay;

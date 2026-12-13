@@ -447,7 +447,7 @@ successor is `#10743` (`feat/collab-adapter-contract-pr`): `#7747`'s head `781d6
 commit — `contract.rs`, `texts.rs`, `lib.rs`, the conformance cases, this document and the
 `craft-live` pin in the crate manifest. Its diff touches no `.github` file, so the fork deploy key
 pushes it; a branch cut from `origin/main` or from the truth line carries upstream workflow edits in
-the push range and is refused (`docs/collab/STATUS.md` §5.97 records the rule). When craft-libs#8139
+the push range and is refused (the project's STATUS log records the rule). When craft-libs#8139
 lands, the pin moves to the merge commit in its own change.
 
 ## The ninth increment: the `crdt.*` journal through `craft_live::Texts` (2026-12-12)

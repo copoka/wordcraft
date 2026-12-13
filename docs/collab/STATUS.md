@@ -589,7 +589,7 @@ merge-ready; new `origin/main` drift keeps the cycle: merge → host gate → pu
   cell with its container, so a replacement built before a paragraph appeared is `Stale`. Session:
   `submit` returns the edit's acknowledgment, not the replica's later version; remote comment and
   part ids move the counters, so a removed id is not handed out again.
-- **Tests.** Every fix carries a case that fails without it: five adapter unit cases, two relay
+- **Tests.** Every fix carries a case that fails without it: eight adapter unit cases, two relay
   cases, one session case, two contract cases, and three conformance cases the review named
   (a rejection with its inverse replayed through the session; a text op delivered before its
   predecessor; a comment created after a replay does not take the removed id).

@@ -755,3 +755,32 @@ Word parity asks.
 `#8139`/`#8201` merge commit in its own change (`all-repin-craft-libs-merge-20261212`, by
 2026-12-19). (3) Carry the §7 server line to truth when the RFC-0020 path asks; a formatting run
 or a paste still starts its own undo step.
+
+### 5.108 `origin/main` `b7c6ca228` merged; truth is 49 commits fresher (2026-12-13, 23:1xZ)
+
+- **What moved.** Merge `origin/main` `b7c6ca228` (49 commits after `7374341f4`) into
+  `collab/integration`; the merge commit is `bba8154a7` (parents `30b79b2a1` +
+  `b7c6ca228`). The stream is the validate-crate strictness series (raw-directory
+  discovery, glossary/entry-point/ownership completeness, an altChunk that is not a
+  second main), ui-egui table/picture context-menu and Format Painter tests, the
+  `styles.modify` TextFill dispatch, `xtask layers` blocking `craft-dialogs` below L6,
+  and the `craft-testkit` dev-dependency. `docs/collab` is byte-identical; the pin
+  `craft-live` stays `83724dbd`.
+- **Conflict.** Only `.github/workflows/printing.yml` conflicted; resolved to the
+  branch's trimmed state, so the merge introduces no workflow edit over the old head.
+- **Gate** (host `agents`, env as §5.107, `umask 022`, `CARGO_INCREMENTAL=0`, `-j 4`).
+  Full `cargo xtask ci` 9/9: 7339 tests run, 7339 passed, 8 skipped
+  (`wordcraft-gate-bba8154a7.log`). `.github` untouched; `Cargo.lock` gains
+  `craft-testkit` and `nix`.
+- **Push.** FF `30b79b2a1 -> bba8154a7` to `copoka/wordcraft` `collab/integration`.
+  `origin/main` `b7c6ca228` is now an ancestor of truth (behind 0, ahead 75).
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`) and `#10081` (`942887369`)
+  stay open/mergeable, heads untouched; `merge-tree` of each head against `b7c6ca228`
+  is clean (`rc=0`).
+- **Artifact.** `.craft/artifacts/20261213/wordcraft-main-drift-b7c6ca228-20261213.md`.
+
+**Next.** (1) Keep `#10743`/`#7747`/`#10081` mergeable; new `origin/main` drift keeps
+the cycle: merge → host gate → push to the fork. (2) Re-pin `craft-live` to the
+`#8139`/`#8201` merge commit in its own change (`all-repin-craft-libs-merge-20261212`,
+by 2026-12-19). (3) A formatting run or a paste still starts its own undo step; group
+it only if Word parity asks.

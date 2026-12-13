@@ -590,12 +590,14 @@ merge-ready; new `origin/main` drift keeps the cycle: merge → host gate → pu
   `submit` returns the edit's acknowledgment, not the replica's later version; remote comment and
   part ids move the counters, so a removed id is not handed out again.
 - **Tests.** Every fix carries a case that fails without it: five adapter unit cases, two relay
-  cases, one session case, two contract cases, and the two conformance cases the review named
+  cases, one session case, two contract cases, and three conformance cases the review named
   (a rejection with its inverse replayed through the session; a text op delivered before its
-  predecessor).
+  predecessor; a comment created after a replay does not take the removed id).
 - **Gate** (host `agents`, env as §5.101, `CARGO_INCREMENTAL=0`, `-j 4`). Full `cargo xtask ci`
   9/9: 7302 tests run, 7302 passed, 8 skipped; wasm 16 crates, 9 test crates
-  (`wordcraft-gate-review-20261213.log`). `.github` untouched; pin `craft-live bd573ed6`.
+  (`wordcraft-gate-review-20261213.log`). `.github` untouched; pin `craft-live bd573ed6`. The gate
+  ran at `75bfe793c`; the one case added after it re-ran the adapter suite green (28 conformance
+  cases).
 - **PRs.** `#10743` carries the same commits on its own base; `#7747` (`781d6e47b`) and `#10081`
   (`942887369`) stay open/mergeable, heads untouched.
 - **Artifact.** `.craft/artifacts/20261213/wordcraft-10743-review-round-20261213.md`.

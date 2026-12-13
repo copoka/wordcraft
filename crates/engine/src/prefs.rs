@@ -72,6 +72,22 @@ pub struct Prefs {
     /// in Word). A damaged saved value reads as the defaults.
     #[serde(deserialize_with = "crate::cmd::tools::lenient_autocorrect")]
     pub autocorrect: crate::cmd::tools::AutoCorrectPrefs,
+    /// Real-time collaboration (`collab.*`). Off by default: a single-user session makes no
+    /// network calls and shows no panel (TASK.md §1).
+    pub collab: CollabPrefs,
+}
+
+/// Real-time collaboration settings (`collab.*` commands).
+///
+/// The engine only records the flag and the server address; the live session belongs to the front
+/// end, which opens it through the adapter seam. The token is never stored here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CollabPrefs {
+    /// Off by default: a single-user session behaves exactly as before the feature existed.
+    pub enabled: bool,
+    /// WebSocket address of the sync server. Empty: no backend was named yet.
+    pub server: String,
 }
 
 impl Default for Prefs {
@@ -102,6 +118,7 @@ impl Default for Prefs {
             detect_language: true,
             default_language: None,
             autocorrect: Default::default(),
+            collab: CollabPrefs::default(),
         }
     }
 }

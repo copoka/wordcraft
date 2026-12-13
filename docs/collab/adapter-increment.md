@@ -480,3 +480,32 @@ The seventh- and eighth-increment gaps that are trait shapes (no tail, no author
 separate presence, refusal names) are unchanged; this increment only makes the lock-free half's
 payload and merge the shared layer's.
 
+
+## The tenth increment: presence and roles in the window (2026-12-13)
+
+The acceptance run proved the seam headless; this increment puts that seam in the application
+window without changing the contract, the `craft-live` pin or the document half.
+
+- **Presence is a position, not a string.** `seam::Peer` carries `Presence` (a block id with a
+  caret/selection pair and an optional host-assigned colour), and `BlockId` is the id the edits
+  already use. A peer's caret therefore stays on its paragraph when somebody above it inserts a
+  block; the relay stores the value opaquely, as it stored the old string. `DocSession` gains
+  `set_presence`, `set_caret(block, offset)` and `set_selection(anchor, focus)`; the relay,
+  the conformance case and the acceptance presence step moved with it. `contract.rs` is untouched:
+  the shared contract's presence trait does not exist yet, so the panel owns it.
+- **The feature flag is a preference, off by default.** `Prefs::collab` (`collab.*` commands:
+  `enable`, `disable`, `status`) records the switch and the server address; a single-user session
+  makes no calls and draws no panel. A host (or a test) attaches a session through
+  `wordcraft_ui_egui::collab::attach`, which seeds the replica from the document the window shows.
+- **The window draws the seam.** A participants panel (status, role, a colour per peer, the lease,
+  the owner's Commit button), remote carets and selections on the page, and the viewer's lock: a
+  mutating command is refused in `WordApp::execute` before the engine runs it, while a viewer's
+  presence, view and settings commands stay local. kittest covers the panel (names, roles, a
+  disabled Commit with its reason, the keyboard path to Commit), remote caret placement and colour,
+  the single-user default and the viewer/editor gate.
+- **What is not in this increment.** Carrying a local engine command into an adapter `Edit`
+  submission — and replacing the window's document with the room's — is the next increment. Until
+  it lands an attached editor edits this replica's document; the panel says nothing it cannot
+  prove.
+
+Gate: `cargo xtask ci` on the build host; `.github` untouched.

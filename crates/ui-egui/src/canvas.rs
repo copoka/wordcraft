@@ -944,6 +944,8 @@ fn show_pages(app: &mut WordApp, ui: &mut Ui, layout: &Arc<DocLayout>, full: Rec
                 }
                 tool_response = Some(response);
                 caret::paint_caret(app, ui, pass, body, Env::of(ui).motion.mode);
+                // Other people's carets and selections sit over the pages beside this window's.
+                crate::collab::draw_carets(app, ui, layout, body.pages);
                 // This pass's keys and press have moved the caret: follow it, not the one from before the pass.
                 let fresh = app.session.layout();
                 caret_after = fresh.caret_on(&preview_sel(app).unwrap_or(app.session.sel_ends()).focus, app.session.page_hint);

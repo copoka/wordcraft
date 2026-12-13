@@ -32,6 +32,7 @@ pub mod backstage;
 pub mod canvas;
 pub mod caret_glide;
 pub mod chrome;
+pub mod collab;
 // PLAN: the `colors` module line stays because `more_colors` (ribbon-w11, rb.A4) names `colors::Target`; the sheet's removal list assumed the dialog went with it.
 pub mod colors;
 pub mod content_controls;
@@ -429,6 +430,9 @@ pub struct WordApp {
     /// so a window can tell a new result from one it already said even when the text is the same.
     print_gen: u64,
     pub canvas: canvas::CanvasState,
+    /// The live collaboration session, when one is attached. `None` is single-user mode — the
+    /// default — with no room, no panel and no calls ([`collab`]).
+    pub collab: Option<collab::Collab>,
     /// The Restrict Editing pane (#412).
     pub(crate) restrict: restrict_pane::RestrictPane,
     /// The language-aware spelling and grammar task pane.

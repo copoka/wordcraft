@@ -156,6 +156,7 @@ impl WordApp {
             closing: None,
             print_document: None,
             canvas,
+            collab: None,
             restrict,
             spelling_review,
             status,
@@ -458,6 +459,8 @@ impl WordApp {
 
     /// [`WordApp::ui`] inside the frame's roots, if any.
     fn frame_ui(&mut self, ui: &mut egui::Ui) {
+        // Remote answers land before layout, so this frame draws the new state.
+        crate::collab::tick(self, ui.ctx());
         if self.windows.native() {
             self.windows_ui(ui);
         } else {

@@ -198,7 +198,17 @@ impl WordApp {
     /// Run a command for a script or an agent (control channel, MCP bridge): never asks first.
     /// UI-level commands (`ui.*`) are handled here, the rest by the engine.
     pub fn execute(&mut self, id: &str, params: Value) -> Result<Value, String> {
-        self.execute_command(id, params, false)
+        // A read-only room refuses a document edit before the engine runs it; a viewer's own
+        // presence, view and settings commands stay local ([`crate::collab::viewer_refusal`]).
+        if let Some(refusal) = crate::collab::viewer_refusal(self, id) {
+            self.status(refusal.clone());
+            return Err(refusal);
+        }
+        let result = self.execute_command(id, params, false);
+        if id == "collab.disable" {
+            crate::collab::detach(self);
+        }
+        result
     }
 
     /// Resolving a comment saves the text typed in an open edit of its thread first and flushes

@@ -195,6 +195,9 @@ impl WordApp {
             windows: _,
             print_document: _,
             clipboard_published: _,
+            // App-wide: the session is bound to a document id, and the window that draws another
+            // document skips it ([`crate::collab::is_live`]).
+            collab: _,
             // Per document: the shown document's, swapped with `parked` on a document switch.
             autosave_path: _,
             autosave_choice: _,

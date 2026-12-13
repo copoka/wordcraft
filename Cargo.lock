@@ -8707,6 +8707,7 @@ version = "0.21.0"
 dependencies = [
  "craft-live",
  "craft-zip",
+ "serde_json",
  "wordcraft-doc",
  "wordcraft-docx",
  "wordcraft-engine",
@@ -8950,6 +8951,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "web-time",
+ "wordcraft-collab-adapter",
  "wordcraft-doc",
  "wordcraft-engine",
  "wordcraft-fonts",

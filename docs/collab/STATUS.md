@@ -640,3 +640,32 @@ cycle: merge → host gate → push to the fork.
 `craft-live` to the `#8139` merge commit in its own change (`all-repin-craft-libs-merge-20261212`,
 by 2026-12-19). (3) Keep `#10743`/`#7747`/`#10081` mergeable; new `origin/main` drift keeps the
 cycle: merge → host gate → push to the fork.
+
+### 5.104 The window's Undo takes back only this peer's command (2026-12-13, 16:0xZ)
+
+- **What moved.** The twelfth increment (`docs/collab/adapter-increment.md`). `Collab` keeps a
+  per-user `undo`/`redo` stack beside the session: `bridge_command` probes each submitted edit's
+  inverse (`Effect::inverse` on a copy) and records it as this peer's newest step, so a command the
+  room accepted can be taken back from the window. `collab::undo_redo` answers `edit.undo`,
+  `edit.undoTo` and `edit.redo` before the engine by submitting the stored group back in reverse
+  and recording the replay's inverses for the other stack; a peer's edits are never in a group, so
+  they stay. A new own command drops redo; a reconnect keeps both stacks. Without a session the
+  engine's single-user undo/redo answers unchanged; `edit.repeat` stays refused in a room.
+- **The ribbon.** `collab::own_history_gate` reports Undo/Undo Actions/Redo from this peer's own
+  history while a room covers the document, so the buttons follow the room, not the engine's stack.
+- **Tests.** Two window cases on the in-process relay: alice undoes her paragraph after bob's edit,
+  bob's line stays and both replicas converge, then redo lands; a reconnected alice still redoes
+  the edit she took back and a viewer sees it. The single-user case proves the engine's Undo still
+  runs with no room attached.
+- **Gate** (host `agents`, env as §5.103, `umask 022`, `CARGO_INCREMENTAL=0`, `-j 4`, at
+  `8e4a728ce`). Full `cargo xtask ci` 9/9: 7319 tests run, 7319 passed, 8 skipped
+  (`wordcraft-gate-inc12.log`). `.github` untouched; pin `craft-live bd573ed6`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`) and `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; the app-side increment lives on truth.
+- **Artifact.** `.craft/artifacts/20261213/wordcraft-inc12-per-user-undo-20261213.md`.
+
+**Next.** (1) Re-pin `craft-live` to the `#8139` merge commit in its own change
+(`all-repin-craft-libs-merge-20261212`, by 2026-12-19). (2) Keep `#10743`/`#7747`/`#10081`
+mergeable; new `origin/main` drift keeps the cycle: merge → host gate → push to the fork. (3) A
+bridged command is one undo step, so typing takes a few Undos where single-user groups a run;
+group consecutive own text edits if Word parity asks.

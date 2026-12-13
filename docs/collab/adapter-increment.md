@@ -574,3 +574,28 @@ every inverse stay as they were.
   so a removed comment's id is not handed out again after a replay or a reconnect.
 - **The cases.** The revision case submits a generated inverse and covers a rejection; the text
   case delivers an insert before its predecessor to a fresh store and compares the reading.
+
+## The twelfth increment: the window's Undo takes back only this peer's command (2026-12-13)
+
+The eleventh increment put the room's document in the window; this one puts the adapter's
+per-user inverses behind the window's Undo and Redo, so a live room edits per user end to end.
+
+- **The own-command stack.** `Collab` keeps `undo` and `redo`: each entry is one command's
+  inverses in the order the command applied them. `bridge_command` probes each edit on a copy
+  (`Effect::inverse`) and records what landed, so every command the room accepted can be taken
+  back from this window. A new own command clears redo; a reconnect keeps both stacks.
+- **Undo, Redo, Undo Actions.** `collab::undo_redo` answers `edit.undo`, `edit.undoTo` and
+  `edit.redo` before the engine when a room covers the document: it submits the stored group back
+  in reverse (newest edit first) and records the inverses of that replay for the other stack.
+  Only this peer's groups are stored, so a peer's text is never reverted. Without a session the
+  engine's single-user stack answers unchanged.
+- **The ribbon.** `collab::own_history_gate` reports Undo/Undo Actions/Redo from the peer's own
+  history while a room covers the document, so a button follows the room and not the engine's
+  separate stack. `edit.repeat` stays refused in a room: it re-runs a command inside the engine,
+  where the bridge cannot see it.
+- **The cases.** Two window cases on the in-process relay: alice undoes her paragraph after bob's
+  edit, bob's line stays and both replicas converge, then redo lands; a reconnected alice still
+  redoes the edit she took back and a viewer sees it. The single-user case also proves the
+  engine's own Undo still runs with no room attached.
+
+Gate: `cargo xtask ci` on the build host; `.github` untouched; the `craft-live` pin stays `bd573ed6`.

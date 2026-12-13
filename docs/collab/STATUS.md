@@ -572,3 +572,35 @@ push to the fork.
 only its own edits. (2) Re-pin `craft-live` to the `#8139` merge commit in its own change
 (`all-repin-craft-libs-merge-20261212`, by 2026-12-19). (3) Keep `#10743`/`#7747`/`#10081`
 merge-ready; new `origin/main` drift keeps the cycle: merge → host gate → push to the fork.
+
+### 5.102 The `#10743` review round lands: seventeen findings closed (2026-12-13, 10:3xZ)
+
+- **What moved.** `#10743`'s seventeen CodeRabbit threads (seven major). Contract: `advance_ms`
+  takes one mutable borrow; `sync_texts` merges every decodable entry and reports the rest through
+  `text_errors` instead of failing the batch; `join` compares normalized roles, so an `Owner`
+  replica answers `LiveRole::Edit`. Document: `RemoveBlock` reaches a cell's block list (an
+  insertion's inverse can be undone again); `RemoveRow` repairs a vertical merge through
+  `Table::delete_row` and returns the exact table when a flag changed; a column into an empty grid
+  is refused; the list inverse drops only the entries the edit created; a tracked deletion that
+  would orphan a content-control marker is refused; comment anchors compare in document order.
+  Ids: `allocate_many` checks the slice before spending; `shift_many_in` applies every removal to
+  a node (a cell survives a column **and** a row removal). Relay: a refused join leaves membership
+  alone; a replacement is stamped with every row and cell scope, and a block-list edit inside a
+  cell with its container, so a replacement built before a paragraph appeared is `Stale`. Session:
+  `submit` returns the edit's acknowledgment, not the replica's later version; remote comment and
+  part ids move the counters, so a removed id is not handed out again.
+- **Tests.** Every fix carries a case that fails without it: five adapter unit cases, two relay
+  cases, one session case, two contract cases, and the two conformance cases the review named
+  (a rejection with its inverse replayed through the session; a text op delivered before its
+  predecessor).
+- **Gate** (host `agents`, env as §5.101, `CARGO_INCREMENTAL=0`, `-j 4`). Full `cargo xtask ci`
+  9/9: 7302 tests run, 7302 passed, 8 skipped; wasm 16 crates, 9 test crates
+  (`wordcraft-gate-review-20261213.log`). `.github` untouched; pin `craft-live bd573ed6`.
+- **PRs.** `#10743` carries the same commits on its own base; `#7747` (`781d6e47b`) and `#10081`
+  (`942887369`) stay open/mergeable, heads untouched.
+- **Artifact.** `.craft/artifacts/20261213/wordcraft-10743-review-round-20261213.md`.
+
+**Next.** (1) Wire the adapter's per-user inverses into the window's undo/redo. (2) Re-pin
+`craft-live` to the `#8139` merge commit in its own change (`all-repin-craft-libs-merge-20261212`,
+by 2026-12-19). (3) Keep `#10743`/`#7747`/`#10081` mergeable; new `origin/main` drift keeps the
+cycle: merge → host gate → push to the fork.

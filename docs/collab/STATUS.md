@@ -484,3 +484,33 @@ acceptance run and the next increments from `adapter-increment.md`. Keep `#10743
 **Next.** Re-pin `craft-live` to the `#8139` merge commit in its own change; the §5.1 acceptance
 run; the app-side wiring when the shared contract replaces the seam. New `origin/main` drift keeps
 the cycle: merge → host gate → push to the fork.
+
+### 5.99 The TASK acceptance list runs headless on truth; the commit opens in LibreOffice (2026-12-13, 06:4xZ)
+
+- **What moved.** `crates/collab-adapter/tests/acceptance.rs` (`3a071b000`), gated on
+  `CRAFT_ACCEPTANCE=1`: a room of four (owner, two editors, a viewer) over `MockRelay`, on a
+  9 060-byte `.docx` (12 paragraphs, a 3×3 table, a bulleted list, a footnote story).
+- **Numbers** (`cargo test -p wordcraft-collab-adapter --test acceptance -- --nocapture
+  --test-threads=1`, host `agents`): `peers=4 caret_peers=4 viewer_refusals=2 room_ops=75
+  history_ops=40 undo_steps=25 undo_ms=0.18 reconnect_replayed=2 reconnect_ms=0.02 comments=2
+  revisions=1 commit_version=3 commit_etag=3 commit_bytes=11191 commit_ms=2.15 soffice_txt_ms=1246
+  soffice_pdf_ms=1230 pdf_pages=1`.
+- **Verdict.** Live session, convergence, reconnect and per-user undo pass: both editors' text,
+  alice's paragraph and bob's row reach every replica; 25 of 40 undo steps leave the earliest 15
+  and bob's paragraph intact; the reconnect replays exactly the two missed edits, next `sync()` 0.
+  Presence passes at the seam (four roles, a caret each, latest-wins); the viewer is refused by
+  `DocSession` and by the backend, nothing is sequenced; an editor cannot commit. Commit passes at
+  the callback: cabinet 2→3 with a new etag, and LibreOffice 24.2.7.2 opens the file, converts it
+  to text and PDF, reads every marker, and the package keeps its comment, footnote and numbering parts.
+- **Not in this run.** Selection rendering, colours, the viewer UI lock and the feature flag are
+  app-side; no app crate depends on the adapter yet; the relay is the in-process seam.
+- **Gate (host `agents`, env as §5.96, `CARGO_INCREMENTAL=0`, `-j 4`, started at load1<60).**
+  Full `cargo xtask ci` 9/9: 7268 passed, 8 skipped (`wordcraft-gate-20261213d.log`); the `ui-egui`
+  i18n audit took 495 s under a load spike from the other projects' gates; `.github` untouched.
+- **PR.** `#10743` head carries the same test; `#7747`/`#10081` stay mergeable; truth pushed to the fork.
+- **Artifact.** `.craft/artifacts/20261213/wordcraft-acceptance-51-20261213.md`.
+
+**Next.** (1) App-side wiring on this seam: feature flag, selection and colours, viewer UI lock, a
+kittest case (the run proves the seam, not the UI). (2) Re-pin `craft-live` to the `#8139` merge
+commit in its own change. (3) Selection presence at the seam if the UI needs more than a caret
+string. New `origin/main` drift keeps the cycle: merge → host gate → push to the fork.

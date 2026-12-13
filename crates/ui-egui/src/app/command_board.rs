@@ -39,6 +39,10 @@ fn gate(app: &WordApp, id: &str) -> (bool, Option<&'static str>) {
     }
     match app.session.registry.get(id) {
         Some(_) => {
+            // A live room's Undo/Redo are this peer's own history, not the engine's stack.
+            if let Some(enabled) = crate::collab::own_history_gate(app, id) {
+                return (enabled, None);
+            }
             let reason = app.session.why_disabled(id);
             (reason.is_none(), reason)
         }

@@ -198,11 +198,20 @@ impl WordApp {
     /// Run a command for a script or an agent (control channel, MCP bridge): never asks first.
     /// UI-level commands (`ui.*`) are handled here, the rest by the engine.
     pub fn execute(&mut self, id: &str, params: Value) -> Result<Value, String> {
-        // Undo and Redo restore a whole earlier document; a live room's edits are per user, so this
-        // window refuses them until the adapter's inverses are wired, rather than diverge.
-        if let Some(refusal) = crate::collab::undo_refusal(self, id) {
+        // Repeat replays a command inside the engine, where the room's bridge cannot see it; it is
+        // refused in a live room until that path carries its edits too.
+        if let Some(refusal) = crate::collab::repeat_refusal(self, id) {
             self.status(refusal.clone());
             return Err(refusal);
+        }
+        // Undo and Redo in a live room act on this peer's own commands only: the adapter keeps each
+        // command's inverse, so taking our edit back leaves a peer's text alone. Without a session
+        // the engine's single-user stack answers, unchanged.
+        if let Some(result) = crate::collab::undo_redo(self, id, &params) {
+            if let Err(refusal) = &result {
+                self.status(refusal.clone());
+            }
+            return result;
         }
         // A read-only room refuses a document edit before the engine runs it; a viewer's own
         // presence, view and settings commands stay local ([`crate::collab::viewer_refusal`]).

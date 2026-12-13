@@ -21,6 +21,8 @@
 use craft::behavior::kurbo::Point;
 use craft::pages::ui::PlacedPage;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
+use serde_json::{Value, json};
+use wordcraft_collab_adapter::edit::{Edit, apply};
 use wordcraft_collab_adapter::seam::{CommitRefusal, Committed, Cursor, Lease, Peer, Presence, Refusal, Role, Session as Transport};
 use wordcraft_collab_adapter::session::DocSession;
 use wordcraft_doc::{Document, Path, Pos};
@@ -91,6 +93,11 @@ pub struct Collab {
     last_commit: Option<Committed>,
     /// When this replica last published its presence, in the app's monotonic milliseconds.
     last_presence_ms: f64,
+    /// This peer's own commands, newest last: each entry is the edits that take the command back,
+    /// in the order the command applied them. A peer's edits never enter here.
+    undo: Vec<Vec<Edit>>,
+    /// Commands [`Collab::undo_own`] took back, newest last, ready for [`Collab::redo_own`].
+    redo: Vec<Vec<Edit>>,
 }
 
 impl Collab {
@@ -100,7 +107,16 @@ impl Collab {
     /// a peer's presence are the ids the session's edits use.
     pub fn attach(doc: Document, document_id: u64, peer: &str, role: Role, transport: Box<dyn Transport>) -> Result<Collab, Refusal> {
         let session = DocSession::attach(peer, role, doc, transport)?;
-        Ok(Collab { document: document_id, session, status: Status::Synchronized, last_error: None, last_commit: None, last_presence_ms: 0.0 })
+        Ok(Collab {
+            document: document_id,
+            session,
+            status: Status::Synchronized,
+            last_error: None,
+            last_commit: None,
+            last_presence_ms: 0.0,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        })
     }
 
     /// The app's document id this session was attached to.
@@ -171,6 +187,64 @@ impl Collab {
             }
             Err(refusal) => self.last_error = Some(commit_refusal(&refusal)),
         }
+    }
+
+    /// Whether this peer's own history has a command to take back.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Whether this peer's own history has an undone command to replay.
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Record one command's inverses as this peer's newest undo step; a new command drops redo.
+    fn record_own(&mut self, inverses: Vec<Edit>) {
+        if inverses.is_empty() {
+            return;
+        }
+        self.undo.push(inverses);
+        self.redo.clear();
+    }
+
+    /// Submit a recorded group back, in reverse, and return the edits that replay it.
+    ///
+    /// A group holds the inverses of one command in the order the command applied them, so taking
+    /// the command back applies them newest first. The returned edits are their inverses in that
+    /// application order: the other stack replays them the same way.
+    fn take_back(&mut self, group: Vec<Edit>) -> Result<Vec<Edit>, String> {
+        let mut replay = Vec::with_capacity(group.len());
+        for edit in group.into_iter().rev() {
+            let inverse = inverse_of(&self.session, &edit)?;
+            self.session.submit(edit).map_err(|refusal| refusal.to_string())?;
+            replay.push(inverse);
+        }
+        Ok(replay)
+    }
+
+    /// Take back this peer's newest `count` commands; a peer's edits are never part of them.
+    fn undo_own(&mut self, count: usize) -> Result<usize, String> {
+        let mut done = 0;
+        while done < count {
+            let Some(group) = self.undo.pop() else { break };
+            let replay = self.take_back(group)?;
+            self.redo.push(replay);
+            done += 1;
+        }
+        Ok(done)
+    }
+
+    /// Replay this peer's newest undone `count` commands into the room.
+    fn redo_own(&mut self, count: usize) -> Result<usize, String> {
+        let mut done = 0;
+        while done < count {
+            let Some(group) = self.redo.pop() else { break };
+            let replay = self.take_back(group)?;
+            self.undo.push(replay);
+            done += 1;
+        }
+        Ok(done)
     }
 }
 
@@ -252,12 +326,26 @@ pub fn bridge_command(app: &mut WordApp, before: &Document, _id: &str) -> Result
             ));
         }
     };
+    // Each edit's inverse is this peer's undo step: record what landed even when a later edit of
+    // the same command is refused, so the room never holds an edit the window cannot take back.
+    let mut inverses = Vec::new();
     for edit in edits {
+        let inverse = match inverse_of(&collab.session, &edit) {
+            Ok(inverse) => inverse,
+            Err(error) => {
+                collab.record_own(inverses);
+                app.session.doc = collab.session.doc.clone();
+                return Err(crate::i18n::fmt(tl!("The live session cannot carry this edit ({reason}); nothing was changed"), &[("reason", &error)]));
+            }
+        };
         if let Err(refusal) = collab.session.submit(edit) {
+            collab.record_own(inverses);
             app.session.doc = collab.session.doc.clone();
             return Err(crate::i18n::fmt(tl!("The live session refused this edit ({reason})"), &[("reason", &refusal.to_string())]));
         }
+        inverses.push(inverse);
     }
+    collab.record_own(inverses);
     app.session.doc = collab.session.doc.clone();
     app.session.touch();
     Ok(())
@@ -274,6 +362,13 @@ pub fn detach(app: &mut WordApp) {
 /// Whether a room lives in this window right now and covers the document it shows.
 pub fn is_live(app: &WordApp) -> bool {
     app.collab.as_ref().is_some_and(|collab| collab.document == app.session.document_id())
+}
+
+/// The edit that takes `edit` back, for this peer's undo stack: applying it to a copy keeps it.
+fn inverse_of(session: &DocSession, edit: &Edit) -> Result<Edit, String> {
+    let mut doc = session.doc.clone();
+    let mut ids = session.ids.clone();
+    apply(&mut doc, &mut ids, edit).map(|effect| effect.inverse).map_err(|error| error.to_string())
 }
 
 /// Commands that belong to this window or the cabinet, never to a room.
@@ -306,16 +401,78 @@ pub fn viewer_refusal(app: &WordApp, id: &str) -> Option<String> {
     Some(tl!("This session is read-only").to_owned())
 }
 
-/// Refuse a command this window cannot carry into a room yet: undo and redo restore a whole earlier
-/// document, which would also revert a peer's edits. They stay local to a single-user window; in a
-/// live room they are refused instead of silently diverging from the replica.
-pub fn undo_refusal(app: &WordApp, id: &str) -> Option<String> {
+/// Refuse Repeat in a live room: it re-runs a command inside the engine, where the room's bridge
+/// cannot see it, so it would change the window without reaching the replica. Undo and Redo are
+/// answered from this peer's own inverses instead ([`undo_redo`]).
+pub fn repeat_refusal(app: &WordApp, id: &str) -> Option<String> {
     let collab = app.collab.as_ref()?;
     if collab.document != app.session.document_id() {
         return None;
     }
-    matches!(id, "edit.undo" | "edit.undoTo" | "edit.redo" | "edit.repeat")
-        .then(|| tl!("Undo and Redo are not carried into a live session yet: they would revert a peer's edits").to_owned())
+    (id == "edit.repeat").then(|| tl!("Repeat is not carried into a live session yet").to_owned())
+}
+
+/// Answer Undo, Redo and Undo Actions from this peer's own inverses in a live room.
+///
+/// Returns `None` when no live session covers the shown document (the engine's single-user stack
+/// answers, unchanged) or `id` is not an undo command. Otherwise the newest recorded group is
+/// submitted back, so a peer's edits in the room stay; the window then shows the replica's result.
+pub fn undo_redo(app: &mut WordApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
+    let collab = app.collab.as_mut()?;
+    if collab.document != app.session.document_id() {
+        return None;
+    }
+    let count = match id {
+        "edit.undo" | "edit.redo" => 1,
+        "edit.undoTo" => {
+            let Some(n) = wordcraft_engine::p::u64(params, "count") else {
+                return Some(Err(tl!("`count` (whole number, 1 or more) is required").to_owned()));
+            };
+            if n == 0 {
+                return Some(Err(tl!("`count` must be 1 or more").to_owned()));
+            }
+            usize::try_from(n).unwrap_or(usize::MAX)
+        }
+        _ => return None,
+    };
+    let redoing = id == "edit.redo";
+    let result = if redoing { collab.redo_own(count) } else { collab.undo_own(count) };
+    let outcome = match result {
+        Ok(0) => Err({
+            let nothing = if redoing { tl!("there is nothing to redo") } else { tl!("there is nothing to undo") };
+            nothing.to_owned()
+        }),
+        Ok(done) => {
+            let depth = if redoing { collab.undo.len() } else { collab.redo.len() };
+            Ok(if redoing { json!({"redone": done, "depth": depth}) } else { json!({"undone": done, "depth": depth}) })
+        }
+        Err(error) => {
+            collab.status = Status::Failed(error.clone());
+            collab.last_error = Some(error.clone());
+            Err(crate::i18n::fmt(tl!("The live session cannot carry this edit ({reason})"), &[("reason", &error)]))
+        }
+    };
+    app.session.doc = collab.session.doc.clone();
+    app.session.touch();
+    if outcome.is_ok() {
+        collab.status = Status::Synchronized;
+        collab.last_error = None;
+    }
+    Some(outcome)
+}
+
+/// The ribbon's enabled state for Undo/Redo in a live room: this peer's own history, not the
+/// engine's single-user stack. `None` when no live session covers the shown document.
+pub fn own_history_gate(app: &WordApp, id: &str) -> Option<bool> {
+    let collab = app.collab.as_ref()?;
+    if collab.document != app.session.document_id() {
+        return None;
+    }
+    match id {
+        "edit.undo" | "edit.undoTo" => Some(collab.can_undo()),
+        "edit.redo" => Some(collab.can_redo()),
+        _ => None,
+    }
 }
 
 /// Poll the session once per frame, show what it applied and publish this window's presence.
@@ -590,7 +747,7 @@ mod tests {
 
     use wordcraft_collab_adapter::relay::MockRelay;
     use wordcraft_doc::StoryRef;
-    use wordcraft_engine::Session;
+    use wordcraft_engine::{Selection, Session};
 
     fn owner_view() -> PanelView {
         PanelView {
@@ -707,6 +864,8 @@ mod tests {
         assert!(app.collab.is_none(), "no room is opened");
         assert!(viewer_refusal(&app, "text.insert").is_none(), "a single-user document edits normally");
         app.run("text.insert", serde_json::json!({"text": "!"})).expect("typing works in single-user mode");
+        app.run("edit.undo", serde_json::json!({})).expect("single-user undo still runs on the engine's stack");
+        assert_eq!(app.session.doc.plain_text(StoryRef::Body), "Hello", "the engine took the single-user edit back");
     }
 
     /// A viewer is locked in the UI: a mutating command is refused before the engine sees it, and
@@ -794,5 +953,62 @@ mod tests {
         alice.run("text.insert", serde_json::json!({"text": "B"})).expect("alice types again");
         assert!(sync(&mut bob) > 0, "bob takes the next delivery");
         assert_eq!(bob.session.doc.plain_text(StoryRef::Body), alice.session.doc.plain_text(StoryRef::Body), "and stays current");
+    }
+
+    /// A live room's Undo takes back only this peer's own command: bob's text stays and the room
+    /// converges on the result; Redo replays alice's own edit.
+    #[test]
+    fn a_rooms_undo_takes_back_only_this_peers_command() {
+        let doc = Document::from_text("Alice's paragraph\nBob's paragraph");
+        let relay = MockRelay::new(doc.clone());
+        let mut alice = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        let mut bob = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        attach(&mut alice, "alice", Role::Editor, Box::new(relay.connect("alice"))).expect("alice joins");
+        attach(&mut bob, "bob", Role::Editor, Box::new(relay.connect("bob"))).expect("bob joins");
+        bob.session.sel = Selection::caret(Pos::body(1, 0));
+
+        alice.run("text.insert", serde_json::json!({"text": "A"})).expect("alice types in her paragraph");
+        sync(&mut bob);
+        bob.run("text.insert", serde_json::json!({"text": "B"})).expect("bob types in his own paragraph");
+        sync(&mut alice);
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "AAlice's paragraph\nBBob's paragraph", "both edits are in the room");
+
+        alice.run("edit.undo", serde_json::json!({})).expect("alice takes her own edit back");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "Alice's paragraph\nBBob's paragraph", "bob's text stays");
+        sync(&mut bob);
+        assert_eq!(
+            bob.session.doc.plain_text(StoryRef::Body),
+            "Alice's paragraph\nBBob's paragraph",
+            "the room converged and bob's edit is not undone"
+        );
+
+        alice.run("edit.redo", serde_json::json!({})).expect("alice replays her edit");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "AAlice's paragraph\nBBob's paragraph", "the redo lands");
+        sync(&mut bob);
+        assert_eq!(bob.session.doc.plain_text(StoryRef::Body), "AAlice's paragraph\nBBob's paragraph", "the room converged on the redo");
+    }
+
+    /// A window that rejoins still replays its own undone command: the per-user stack survives a
+    /// reconnect, and a viewer sees the redo.
+    #[test]
+    fn a_reconnected_window_can_still_redo_its_own_edit() {
+        let doc = Document::from_text("Hello");
+        let relay = MockRelay::new(doc.clone());
+        let mut alice = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        let mut bob = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        attach(&mut alice, "alice", Role::Editor, Box::new(relay.connect("alice"))).expect("alice joins");
+        attach(&mut bob, "bob", Role::Viewer, Box::new(relay.connect("bob"))).expect("the viewer joins");
+
+        alice.run("text.insert", serde_json::json!({"text": "A"})).expect("alice types");
+        sync(&mut bob);
+        alice.run("edit.undo", serde_json::json!({})).expect("alice takes it back");
+        sync(&mut bob);
+        assert_eq!(bob.session.doc.plain_text(StoryRef::Body), "Hello", "the viewer sees the undo");
+
+        reconnect(&mut alice, Box::new(relay.connect("alice"))).expect("alice rejoins");
+        alice.run("edit.redo", serde_json::json!({})).expect("redo survives the reconnect");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "AHello", "the redo lands after the rejoin");
+        sync(&mut bob);
+        assert_eq!(bob.session.doc.plain_text(StoryRef::Body), "AHello", "the room converged on the redo");
     }
 }

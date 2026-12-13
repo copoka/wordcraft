@@ -420,7 +420,7 @@ New `origin/main` drift keeps the cycle: merge → host gate → push to the for
   `.craft/artifacts/20261213/wordcraft-big-doc-20261213.md`.
 - **Gate (host `agents`, i18n/fonts env, `umask 022`, `CARGO_BUILD_JOBS=4`).** Full `cargo xtask ci`
   9/9 (fmt, clippy, test, i18n-report, language, doctest, assets, layers, wasm;
-  `wordcraft-gate-20261213a.log`). `.github` and pins untouched; `#7747`/`#10081` unchanged.
+  output: `CI summary: all 9 steps passed`). `.github` and pins untouched; `#7747`/`#10081` unchanged.
 
 **Next.** Unchanged: the human push of `feat/collab-adapter-contract-pr` with `workflow` scope
 replaces `#7747`; re-pin `craft-live` to the `#8139` merge commit; the acceptance run from §5.1.

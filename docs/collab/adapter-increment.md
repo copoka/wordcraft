@@ -509,3 +509,38 @@ window without changing the contract, the `craft-live` pin or the document half.
   prove.
 
 Gate: `cargo xtask ci` on the build host; `.github` untouched.
+
+
+## The eleventh increment: the window carries the room's document (2026-12-13)
+
+The tenth increment proved presence; this one closes the document half in the window, still without
+touching the contract, the `craft-live` pin or the adapter's edit primitives.
+
+- **A command becomes an edit.** `crates/collab-adapter/src/diff.rs` compares the document before a
+  local command with the document after it and reports the `Edit`s that reproduce the difference.
+  The comparison is pointer-based — a command shares every `Arc<Block>` it does not change — so
+  untouched blocks cost one pointer compare. Text becomes `InsertText`/`DeleteRange`, character and
+  paragraph formatting becomes `SetFormat` (the exact run list, mark and props), a paragraph that
+  appears or disappears becomes `InsertBlock`/`RemoveBlock` (anchored by id, minted from this
+  replica's slice), and a changed table is replaced whole by `ReplaceTable`. The diff is refused
+  `Unsupported` for a change no edit here names — a comment, a revision, a list, a style, an inline
+  object, a section break — so a replica never quietly diverges.
+- **The bridge.** `WordApp::execute_command` snapshots the document when a live room covers it and
+  the command mutates it, runs the command as usual, then `collab::bridge_command` submits the
+  diff's edits to the `DocSession` and replaces the window's document with the replica's. On a
+  refused diff or submission the window is put back to the replica's document and the command is
+  refused, so all-or-nothing holds.
+- **The room replaces the document.** `collab::attach` shows the session's document after the join
+  replays (a joiner sees the room's text), `collab::sync` copies the replica back after every
+  delivery (a viewer sees a peer's typing without writing), and `collab::reconnect` replays only
+  what a reconnected window missed and shows it. `Session::touch` invalidates the layout and the
+  IME epoch, so the page redraws the room's text.
+- **The cases.** `collab::tests` gains two window-level cases: two windows over one room — an
+  editor's command reaches the viewer's document, the viewer's own edit is refused before the
+  engine — and a window that drops its transport and rejoins replays exactly the edits it missed and
+  stays current. The adapter's own cases prove each edit reproduces its document.
+- **Not carried yet.** Undo and Redo in a live window would restore a whole earlier document and
+  revert a peer's edits, so `collab::undo_refusal` refuses them in a room until the adapter's
+  per-user inverses are wired into the window's history; single-user undo is untouched.
+
+Gate: `cargo xtask ci` on the build host; `.github` untouched; the `craft-live` pin stays `bd573ed6`.

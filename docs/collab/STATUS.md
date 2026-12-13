@@ -544,3 +544,31 @@ replicates typing and a viewer sees remote text. (2) Re-pin `craft-live` to the 
 in its own change (`all-repin-craft-libs-merge-20261212`, by 2026-12-19). (3) Keep
 `#10743`/`#7747`/`#10081` merge-ready; new `origin/main` drift keeps the cycle: merge → host gate →
 push to the fork.
+
+### 5.101 The window carries the room's document: a command becomes an edit (2026-12-13, 09:5xZ)
+
+- **What moved.** The eleventh increment (`docs/collab/adapter-increment.md`). `src/diff.rs` turns
+  the effect of a local command into the adapter's `Edit`s: a pointer-based walk over the shared
+  blocks reports text (`InsertText`/`DeleteRange`), formatting (`SetFormat`), a paragraph that
+  appeared or disappeared (`InsertBlock`/`RemoveBlock`, anchored and minted by id) and a changed
+  table (`ReplaceTable`); a change no edit names (comment, revision, list, style, inline object,
+  section break) is refused, so two replicas never quietly diverge.
+- **The window.** `collab::attach` shows the room's document after the join replays, `collab::sync`
+  copies each delivery back (a viewer reads a peer's text), `collab::reconnect` replays only the
+  missed tail, and `bridge_command` submits a command's diff and shows the replica.
+  `execute_command` snapshots and bridges a mutating command; `execute` refuses undo/redo in a room
+  (they would revert a peer's edits) while leaving single-user undo untouched.
+- **Tests.** Two window cases: an editor's edit reaches a viewer's document and the viewer's own
+  edit is refused before the engine; a rejoined window replays exactly the edit it missed and stays
+  current. Five differ cases prove each edit reproduces its document and a comment change is refused.
+- **Gate** (host `agents`, env as §5.99/§5.100, `CARGO_INCREMENTAL=0`, `-j 4`, load1<60). Full
+  `cargo xtask ci` 9/9: 7287 passed, 8 skipped (`wordcraft-gate-inc11b.log`). `.github` untouched;
+  pin `craft-live bd573ed6`.
+- **PRs.** `#10743` (`589822ee4`), `#7747` (`781d6e47b`) and `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; the app-side increment lives on truth.
+- **Artifact.** `.craft/artifacts/20261213/wordcraft-inc11-command-edit-bridge-20261213.md`.
+
+**Next.** (1) Wire the adapter's per-user inverses into the window's undo/redo so a live room undoes
+only its own edits. (2) Re-pin `craft-live` to the `#8139` merge commit in its own change
+(`all-repin-craft-libs-merge-20261212`, by 2026-12-19). (3) Keep `#10743`/`#7747`/`#10081`
+merge-ready; new `origin/main` drift keeps the cycle: merge → host gate → push to the fork.

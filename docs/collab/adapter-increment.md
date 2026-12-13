@@ -623,3 +623,25 @@ keystrokes is one step, and a peer's edit, a caret move, another command or a pa
   edit inside the same batch ends it; a pause ends it; a caret move ends it.
 
 Gate: `cargo xtask ci` on the build host; `.github` untouched; the `craft-live` pin stays `bd573ed6`.
+
+## The fourteenth increment: the TASK §1–8 acceptance audit (2026-12-13)
+
+No code: `docs/collab/acceptance.md` traces every work section of `TASK.md` (§1–8) to the tests
+that already guard it on truth (`53f906e09`), with the numbers of a fresh harness run in its
+header, and names where a section is met only at the seam.
+
+- **The audit.** §1 session model (lease, roles, presence) and §3 presence/UX are the window and
+  acceptance cases; §2 sync is the conformance and big-document suites; §4 is the inverse stack and
+  the window's step cases; §5 role refusals at the seam and at the backend; §6 the feature flag,
+  the unmodelled OOXML part, the commit and the stale-etag copy; §8 is the suite counts.
+- **The §7 boundary.** The socket server, JWT, journal, snapshots and limits live on the journal
+  line (`apps/collab-server`, `crates/collab-*`), and the wire is `craft-libs#8139`/`#8201` (pin
+  `83724dbd`). Truth's `MockRelay` implements the same seam, so nothing is presented as carried
+  that is not.
+- **The harness.** Host `agents`, head `53f906e09`: fmt clean, 108 unit + 32 conformance, four
+  peers in the acceptance day, 219 pages in a room of three, 16 window cases.
+- **Open.** `#10743`/`#7747`/`#10081` stay open and mergeable, so the "PR in `storytold/wordcraft`"
+  criterion is in progress, not closed.
+
+Gate: fmt and the acceptance harness on the build host; `.github` untouched; the `craft-live` pin
+stays `83724dbd`.

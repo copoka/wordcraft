@@ -729,3 +729,29 @@ Word parity asks.
 mergeable; new `origin/main` drift keeps the cycle: merge → host gate → push to the fork.
 (3) A formatting run or a paste still starts its own undo step; group a formatting run only if
 Word parity asks.
+
+### 5.107 TASK §1–8 stops being prose: each section has a test and a fresh run (2026-12-13, 22:1xZ)
+
+- **What moved.** The fourteenth increment (`docs/collab/adapter-increment.md`).
+  `docs/collab/acceptance.md` traces every work section of `TASK.md` §1–8 to the tests that already
+  guard it at head `53f906e09`: §1 lease/roles/presence, §2 the conformance and big-document
+  suites, §3 window presence and the viewer lock, §4 the inverse stack and the window's step
+  cases, §5 seam and backend refusals, §6 the flag, the unmodelled part, commit and the stale-etag
+  copy, §7 named as the journal line's and `craft-libs#8139`/`#8201`, §8 the suite counts. The
+  "PR in `storytold/wordcraft`" criterion is marked in progress: `#10743`/`#7747`/`#10081` are
+  open and mergeable, not merged.
+- **Harness (host `agents`, head `53f906e09`, `umask 022`, `CARGO_INCREMENTAL=0`, `-j 4`,
+  i18n/fonts env).** fmt clean; adapter 108 unit + 32 conformance; `CRAFT_ACCEPTANCE=1` day
+  passed (4 peers, 25 of 40 undo steps, reconnect replayed 2, 2 comments and 1 revision, commit
+  version 3, LibreOffice read text and PDF, `soffice_txt_ms=1933`); `CRAFT_BIG_DOC=1` room of
+  three passed (3200 paragraphs, 219 pages, 7 snapshot chunks, 80 undo steps, max edit 678 B of
+  the 1 MiB frame); 16 window cases green.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`) and `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; `origin/main` `7374341f4` is an ancestor of truth.
+- **Artifact.** `.craft/artifacts/20261213/wordcraft-acceptance-53f906e09.log` and
+  `docs/collab/acceptance.md` on truth.
+
+**Next.** (1) Keep `#10743`/`#7747`/`#10081` mergeable. (2) Re-pin `craft-live` to the
+`#8139`/`#8201` merge commit in its own change (`all-repin-craft-libs-merge-20261212`, by
+2026-12-19). (3) Carry the §7 server line to truth when the RFC-0020 path asks; a formatting run
+or a paste still starts its own undo step.

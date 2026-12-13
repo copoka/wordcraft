@@ -454,3 +454,33 @@ New `origin/main` drift keeps the cycle: merge → host gate → push to the for
 acceptance run and the next increments from `adapter-increment.md`. Keep `#10743`, `#7747` and
 `#10081` merge-ready, and on every pass merge new `origin/main` drift into the truth line
 (merge → host gate → push to the fork). No step on this line waits for a credential-scoped push.
+
+### 5.98 The contract half is on the truth line; the crdt passthrough owe is closed (2026-12-13, 03:4xZ)
+
+- **What moved.** The contract line (`#10743`'s head `9e155f1a1`) is merged into truth
+  `collab/integration` (`a964f33cb`): the eighth increment (lock-free `crdt.*`, `570892983`), its
+  review round (`781d6e47b` — truth had neither) and the contract increment — `contract.rs`
+  (`craft_live::Session` over `DocSession`) and `texts.rs` (`TextStore`, a `craft_live::Texts`
+  replica over `RgaEngine`). Only `adapter-increment.md` conflicted; the resolution marks the crdt
+  owe delivered and records `#10743` as `#7747`'s successor. `attach_at` (§5.96) missed the
+  eighth increment's two crdt fields; it now takes the join's point like `attach` (`47d590022`).
+- **The next owe.** Item 1 (the shared contract supersedes `seam::Session`) still waits for
+  craft-libs `#3235`/`#8139`; item 3 was delivered earlier. Item 2 — the `crdt.*` passthrough once
+  `Texts` exists — is delivered by the ninth increment the merge brings:
+  `a_text_op_crosses_the_shared_contract_and_a_repeat_does_not_move_the_text` submits two inserts
+  through two `ContractSession`s; both `Texts` replicas read `hi`, and replaying the journal
+  backwards and twice leaves `text` and `TextState` unchanged.
+  `an_edit_crosses_the_shared_contract_to_the_other_replica` is the edit half of the same path;
+  no second implementation is written.
+- **PR head.** `#10743` head `9e155f1a1` → `bce073793`, a docs-only commit with the same increment
+  record as truth; no `.github` file in the range, 13 files, `mergeable=true`. `#7747`
+  (`781d6e47b`) and `#10081` (`942887369`) stay open/mergeable, heads untouched.
+- **Gate (host `agents`, env as §5.96, `CARGO_INCREMENTAL=0`).** Full `cargo xtask ci` 9/9: 7267
+  workspace tests passed (26 adapter conformance cases included), wasm 16 crates, `CI summary: all
+  9 steps passed` (`wordcraft-gate-20261213c.log`); the middle run hit `No space left on device`
+  (host 100%) and only our stale `target/debug/incremental`/`target/wasm32-unknown-unknown` went.
+- **State.** Truth pushed to the fork; `craft-live` stays pinned to `bd573ed6` (ADR-0016 §3).
+
+**Next.** Re-pin `craft-live` to the `#8139` merge commit in its own change; the §5.1 acceptance
+run; the app-side wiring when the shared contract replaces the seam. New `origin/main` drift keeps
+the cycle: merge → host gate → push to the fork.

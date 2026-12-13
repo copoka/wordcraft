@@ -514,3 +514,33 @@ the cycle: merge → host gate → push to the fork.
 kittest case (the run proves the seam, not the UI). (2) Re-pin `craft-live` to the `#8139` merge
 commit in its own change. (3) Selection presence at the seam if the UI needs more than a caret
 string. New `origin/main` drift keeps the cycle: merge → host gate → push to the fork.
+
+### 5.100 The window draws the seam: presence, the panel and the viewer lock (2026-12-13, 08:4xZ)
+
+- **What moved.** The tenth increment (`docs/collab/adapter-increment.md`). Presence is a position
+  now: `seam::Peer` carries `Presence` — a block id with a caret/selection and the host's colour —
+  and `DocSession` gains `set_presence`/`set_caret`/`set_selection`. The relay stores it opaquely,
+  as it stored the old string; `contract.rs` and the `craft-live` pin `bd573ed6` are untouched.
+- **The window.** `crates/ui-egui/src/collab.rs`: the feature flag `Prefs::collab` (off by default;
+  `collab.enable`/`disable`/`status`), a participants panel with roles and colours, remote carets
+  and selections on the page, and the viewer lock in `WordApp::execute`; `collab.disable` detaches.
+  A host or a test attaches through `collab::attach`, which seeds the replica from the window's
+  document and binds the session to that document id.
+- **Tests.** Seven kittest/unit cases in `collab::tests`: the panel names the peers, the owner
+  commits from the keyboard, an editor's disabled Commit names the role, a viewer is read-only,
+  remote carets are placed and follow the page, a peer's presence reaches the marks, and the
+  single-user default edits normally. The acceptance presence step now carries a selection and a
+  colour (`#2ca02c` travels from alice to the peer's marks).
+- **Gate** (host `agents`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9: 7280 passed, 8 skipped; wasm 16 crates and 9
+  test crates (the adapter included); `CI summary: all 9 steps passed`
+  (`wordcraft-gate-20261213e.log`). `.github` untouched; `#10743`/`#7747`/`#10081` unchanged.
+- **Not in this increment.** The local command → `Edit` bridge and replacing the window's document
+  with the room's: an attached editor edits its replica, and the seam's document half stays the
+  proven headless one.
+
+**Next.** (1) The command→`Edit` bridge and room-document replacement on attach, so the window
+replicates typing and a viewer sees remote text. (2) Re-pin `craft-live` to the `#8139` merge commit
+in its own change (`all-repin-craft-libs-merge-20261212`, by 2026-12-19). (3) Keep
+`#10743`/`#7747`/`#10081` merge-ready; new `origin/main` drift keeps the cycle: merge → host gate →
+push to the fork.

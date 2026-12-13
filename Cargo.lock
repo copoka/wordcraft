@@ -1720,7 +1720,7 @@ dependencies = [
 [[package]]
 name = "craft-live"
 version = "0.1.0"
-source = "git+https://github.com/copoka/craft-libs?rev=bd573ed6ab04b057d404bc99ec2ea3a67c9ec2da#bd573ed6ab04b057d404bc99ec2ea3a67c9ec2da"
+source = "git+https://github.com/copoka/craft-libs?rev=83724dbd82aaa851b807a96b477b43b33e072052#83724dbd82aaa851b807a96b477b43b33e072052"
 
 [[package]]
 name = "craft-markdown"

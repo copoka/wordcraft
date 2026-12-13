@@ -699,3 +699,33 @@ group consecutive own text edits if Word parity asks.
 mergeable; new `origin/main` drift keeps the cycle: merge → host gate → push to the fork.
 (3) A formatting command or a paste still starts its own step; group a formatting run only if
 Word parity asks.
+
+### 5.106 `craft-live` is pinned to the #8201 union head (2026-12-13, 17:4xZ)
+
+- **What moved.** Only the dependency pin (`crates/collab-adapter/Cargo.toml` and `Cargo.lock`),
+  no code: `craft-live` moves from `bd573ed6` (`#8139`'s head) to `83724dbd`, the union head of
+  `#8139` and the stacked `#8201` above `410d71b415`. `git merge-base --is-ancestor bd573ed6
+  83724dbd` is true and `crates/live/Cargo.toml` is byte-identical between the two, so the pin
+  moves fast-forward with no new dependency; the lock changes one `source` line.
+- **What the new head brings.** The chunked `TextState` (a snapshot is a pointer chain, and the
+  release walks the links iteratively instead of recursing), `TextState::from_ops`/`ops` for an
+  engine outside the crate, a lock deadline that refuses an unrepresentable sum instead of
+  saturating, and a differential round that compares replicas as soon as each has the round's
+  operations. `TextStore`/`ContractSession` needed no change.
+- **Checks (host `agents`).** `cargo test -p wordcraft-collab-adapter`: conformance 32/32 passed;
+  `clippy -p wordcraft-collab-adapter --all-targets -- -D warnings` clean; `fmt --all --check`
+  clean. Tree `cb0c9d297`; one comment line in the manifest was reworded after the gate ran, no
+  code or dependency line differs.
+- **Gate** (env as §5.105, `umask 022`, `CARGO_INCREMENTAL=0`, `-j 4`, host load 11).
+  Full `cargo xtask ci` 9/9: 7324 tests run, 7324 passed, 8 skipped
+  (`wordcraft-gate-repin-83724dbd.log`). `.github` untouched.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`) and `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; upstream `#8139` (`a2dacd5e2`) and `#8201` (`83724dbd8`) are
+  open/mergeable, and the five apps now share `83724dbd`.
+- **Artifact.** `.craft/artifacts/20261213/wordcraft-repin-83724dbd-20261213.md`.
+
+**Next.** (1) Re-pin again only if a `#8139`/`#8201` merge moves the head
+(`all-repin-craft-libs-merge-20261212`, by 2026-12-19). (2) Keep `#10743`/`#7747`/`#10081`
+mergeable; new `origin/main` drift keeps the cycle: merge → host gate → push to the fork.
+(3) A formatting run or a paste still starts its own undo step; group a formatting run only if
+Word parity asks.

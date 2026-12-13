@@ -409,10 +409,13 @@ impl WordApp {
         // the starting document (a cheap shared-clone) only when the effect has to travel.
         let bridge = crate::collab::bridgeable(self, id);
         let bridge_before = bridge.then(|| self.session.doc.clone());
+        // The engine's typing group is sampled before the command: a keystroke that continues it
+        // joins one Undo step in the room, as it is one step in single-user mode.
+        let bridge_run = bridge.then(|| self.session.typing_open());
         let r = if self.ime_origin { self.session.run_ime(id, &params) } else { self.session.run(id, &params) };
         if let Some(before) = bridge_before
             && r.is_ok()
-            && let Err(refusal) = crate::collab::bridge_command(self, &before, id)
+            && let Err(refusal) = crate::collab::bridge_command(self, &before, id, bridge_run.unwrap_or(false))
         {
             self.status(refusal.clone());
             return Err(refusal);

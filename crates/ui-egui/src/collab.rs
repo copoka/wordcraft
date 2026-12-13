@@ -84,6 +84,21 @@ pub struct PanelAction {
     pub commit: bool,
 }
 
+/// How long a typing run stays joinable without a keystroke: a pause ends it, so what the person
+/// types after a break gets its own Undo step. Word's own pause is about this long.
+const TYPING_PAUSE_MS: f64 = 1_500.0;
+
+/// One step of this peer's own undo history.
+struct Step {
+    /// The edits that take the step back, in the order its commands applied them.
+    inverses: Vec<Edit>,
+    /// The step ends in typing a further keystroke may join: no caret move, other command, pause
+    /// or peer edit has closed the run since.
+    typing: bool,
+    /// When the step's newest command landed, in the app's monotonic milliseconds.
+    stamp_ms: f64,
+}
+
 /// The live session the window draws: a joined replica and the panel/presence around it.
 pub struct Collab {
     document: u64,
@@ -93,11 +108,12 @@ pub struct Collab {
     last_commit: Option<Committed>,
     /// When this replica last published its presence, in the app's monotonic milliseconds.
     last_presence_ms: f64,
-    /// This peer's own commands, newest last: each entry is the edits that take the command back,
-    /// in the order the command applied them. A peer's edits never enter here.
-    undo: Vec<Vec<Edit>>,
-    /// Commands [`Collab::undo_own`] took back, newest last, ready for [`Collab::redo_own`].
-    redo: Vec<Vec<Edit>>,
+    /// This peer's own commands, newest last: each step holds the edits that take one command — or
+    /// a run of consecutive typing — back, in the order it applied them. A peer's edits never
+    /// enter here.
+    undo: Vec<Step>,
+    /// Steps [`Collab::undo_own`] took back, newest last, ready for [`Collab::redo_own`].
+    redo: Vec<Step>,
 }
 
 impl Collab {
@@ -199,48 +215,75 @@ impl Collab {
         !self.redo.is_empty()
     }
 
+    /// Whether a keystroke now continues the newest step's typing run. A peer's edit, a caret
+    /// move, another command and a pause all close the run, so the keystroke starts its own step.
+    fn typing_continues(&self, now_ms: f64) -> bool {
+        self.redo.is_empty() && self.undo.last().is_some_and(|step| step.typing && now_ms - step.stamp_ms <= TYPING_PAUSE_MS)
+    }
+
+    /// Close the open typing run: the next keystroke starts its own Undo step.
+    fn close_typing(&mut self) {
+        if let Some(step) = self.undo.last_mut() {
+            step.typing = false;
+        }
+    }
+
     /// Record one command's inverses as this peer's newest undo step; a new command drops redo.
-    fn record_own(&mut self, inverses: Vec<Edit>) {
+    ///
+    /// `typing` says the command was `text.insert`; `join` that it continues the run the previous
+    /// keystroke left open. A joined command is appended to the same step, so one Undo takes a
+    /// typed word back the way the single-user engine's typing group does. A peer's edit never
+    /// joins: it arrives as a delivery, not as this peer's command.
+    fn record_own(&mut self, inverses: Vec<Edit>, typing: bool, join: bool, now_ms: f64) {
         if inverses.is_empty() {
             return;
         }
-        self.undo.push(inverses);
+        if join
+            && self.redo.is_empty()
+            && let Some(step) = self.undo.last_mut()
+        {
+            step.inverses.extend(inverses);
+            step.stamp_ms = now_ms;
+            step.typing = typing;
+            return;
+        }
+        self.undo.push(Step { inverses, typing, stamp_ms: now_ms });
         self.redo.clear();
     }
 
-    /// Submit a recorded group back, in reverse, and return the edits that replay it.
+    /// Submit a recorded step back, in reverse, and return the step that replays it.
     ///
-    /// A group holds the inverses of one command in the order the command applied them, so taking
-    /// the command back applies them newest first. The returned edits are their inverses in that
-    /// application order: the other stack replays them the same way.
-    fn take_back(&mut self, group: Vec<Edit>) -> Result<Vec<Edit>, String> {
-        let mut replay = Vec::with_capacity(group.len());
-        for edit in group.into_iter().rev() {
+    /// A step holds the inverses of its commands in the order they applied them, so taking it
+    /// back applies them newest first. The returned step holds their inverses in that application
+    /// order: the other stack replays them the same way. A replay is never joinable typing.
+    fn take_back(&mut self, step: Step) -> Result<Step, String> {
+        let mut replay = Vec::with_capacity(step.inverses.len());
+        for edit in step.inverses.into_iter().rev() {
             let inverse = inverse_of(&self.session, &edit)?;
             self.session.submit(edit).map_err(|refusal| refusal.to_string())?;
             replay.push(inverse);
         }
-        Ok(replay)
+        Ok(Step { inverses: replay, typing: false, stamp_ms: craft::platform::clock::monotonic_ms() })
     }
 
-    /// Take back this peer's newest `count` commands; a peer's edits are never part of them.
+    /// Take back this peer's newest `count` steps; a peer's edits are never part of them.
     fn undo_own(&mut self, count: usize) -> Result<usize, String> {
         let mut done = 0;
         while done < count {
-            let Some(group) = self.undo.pop() else { break };
-            let replay = self.take_back(group)?;
+            let Some(step) = self.undo.pop() else { break };
+            let replay = self.take_back(step)?;
             self.redo.push(replay);
             done += 1;
         }
         Ok(done)
     }
 
-    /// Replay this peer's newest undone `count` commands into the room.
+    /// Replay this peer's newest undone `count` steps into the room.
     fn redo_own(&mut self, count: usize) -> Result<usize, String> {
         let mut done = 0;
         while done < count {
-            let Some(group) = self.redo.pop() else { break };
-            let replay = self.take_back(group)?;
+            let Some(step) = self.redo.pop() else { break };
+            let replay = self.take_back(step)?;
             self.undo.push(replay);
             done += 1;
         }
@@ -277,6 +320,10 @@ pub fn sync(app: &mut WordApp) -> usize {
     match collab.session.sync() {
         Ok(0) => 0,
         Ok(changed) => {
+            // A command's own delivery is applied inside `submit`; anything this poll applies
+            // arrived from a peer, which ends this peer's typing run the way another person's
+            // keystroke does in Word.
+            collab.close_typing();
             collab.status = Status::Synchronized;
             app.session.doc = collab.session.doc.clone();
             app.session.touch();
@@ -294,10 +341,18 @@ pub fn sync(app: &mut WordApp) -> usize {
 pub fn reconnect(app: &mut WordApp, transport: Box<dyn Transport>) -> Result<(), String> {
     let Some(collab) = app.collab.as_mut() else { return Err("no live session".into()) };
     collab.session.reconnect(transport).map_err(|refusal| refusal.to_string())?;
+    // The rejoin may have replayed a peer's edits: a keystroke after it starts a fresh step.
+    collab.close_typing();
     collab.status = Status::Synchronized;
     app.session.doc = collab.session.doc.clone();
     app.session.touch();
     Ok(())
+}
+
+/// Commands the engine keeps in its open typing group; a run of them is one Undo step in a room
+/// as it is in single-user mode.
+fn is_typing_command(id: &str) -> bool {
+    id == "text.insert"
 }
 
 /// Carry the effect of a local command into the room.
@@ -307,7 +362,12 @@ pub fn reconnect(app: &mut WordApp, transport: Box<dyn Transport>) -> Result<(),
 /// the replica's document, which is the same text with the session's identities. When the
 /// difference cannot be carried (a comment, a revision, a list) the window is put back to the
 /// replica's document and the command is refused, so two replicas never quietly diverge.
-pub fn bridge_command(app: &mut WordApp, before: &Document, _id: &str) -> Result<(), String> {
+///
+/// `continues_run` is the engine's own typing gate sampled before the command: when it was open
+/// and the command is `text.insert`, the keystroke joins the previous one's step, so one Undo
+/// takes a typed word back — the single-user engine's typing group, mirrored in the room. A
+/// keystroke that arrived in the same relay batch as a peer's edit starts a fresh step instead.
+pub fn bridge_command(app: &mut WordApp, before: &Document, id: &str, continues_run: bool) -> Result<(), String> {
     let Some(collab) = app.collab.as_mut() else { return Ok(()) };
     if collab.document != app.session.document_id() {
         return Ok(());
@@ -316,6 +376,10 @@ pub fn bridge_command(app: &mut WordApp, before: &Document, _id: &str) -> Result
         app.session.doc = collab.session.doc.clone();
         return Err(tl!("This session is read-only").to_owned());
     }
+    let typing = is_typing_command(id);
+    let now_ms = craft::platform::clock::monotonic_ms();
+    let version_before = collab.session.version();
+    let join = typing && continues_run && collab.typing_continues(now_ms);
     let edits = match wordcraft_collab_adapter::diff::diff(before, &app.session.doc, &mut collab.session.ids) {
         Ok(edits) => edits,
         Err(error) => {
@@ -326,6 +390,7 @@ pub fn bridge_command(app: &mut WordApp, before: &Document, _id: &str) -> Result
             ));
         }
     };
+    let submitted = edits.len() as u64;
     // Each edit's inverse is this peer's undo step: record what landed even when a later edit of
     // the same command is refused, so the room never holds an edit the window cannot take back.
     let mut inverses = Vec::new();
@@ -333,19 +398,22 @@ pub fn bridge_command(app: &mut WordApp, before: &Document, _id: &str) -> Result
         let inverse = match inverse_of(&collab.session, &edit) {
             Ok(inverse) => inverse,
             Err(error) => {
-                collab.record_own(inverses);
+                collab.record_own(inverses, typing, join, now_ms);
                 app.session.doc = collab.session.doc.clone();
                 return Err(crate::i18n::fmt(tl!("The live session cannot carry this edit ({reason}); nothing was changed"), &[("reason", &error)]));
             }
         };
         if let Err(refusal) = collab.session.submit(edit) {
-            collab.record_own(inverses);
+            collab.record_own(inverses, typing, join, now_ms);
             app.session.doc = collab.session.doc.clone();
             return Err(crate::i18n::fmt(tl!("The live session refused this edit ({reason})"), &[("reason", &refusal.to_string())]));
         }
         inverses.push(inverse);
     }
-    collab.record_own(inverses);
+    // A submit syncs up to its own sequence number, so more deliveries than this command's own
+    // edits mean a peer wrote in between: this keystroke starts a step of its own.
+    let peer_edit = collab.session.version() > version_before.saturating_add(submitted);
+    collab.record_own(inverses, typing, join && !peer_edit, now_ms);
     app.session.doc = collab.session.doc.clone();
     app.session.touch();
     Ok(())
@@ -1010,5 +1078,137 @@ mod tests {
         assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "AHello", "the redo lands after the rejoin");
         sync(&mut bob);
         assert_eq!(bob.session.doc.plain_text(StoryRef::Body), "AHello", "the room converged on the redo");
+    }
+
+    /// A run of keystrokes is one Undo step in a room, as it is in single-user mode: one Undo
+    /// takes the whole typed run back, the peer's line stays, the room converges, and Redo puts
+    /// the run back.
+    #[test]
+    fn a_typing_run_is_one_undo_step_and_leaves_a_peer_alone() {
+        let doc = Document::from_text("Alice's paragraph\nBob's paragraph");
+        let relay = MockRelay::new(doc.clone());
+        let mut alice = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        let mut bob = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        attach(&mut alice, "alice", Role::Editor, Box::new(relay.connect("alice"))).expect("alice joins");
+        attach(&mut bob, "bob", Role::Editor, Box::new(relay.connect("bob"))).expect("bob joins");
+        bob.session.sel = Selection::caret(Pos::body(1, 0));
+
+        for ch in ["A", "l", "i"] {
+            alice.run("text.insert", serde_json::json!({"text": ch})).expect("alice types");
+        }
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "AliAlice's paragraph\nBob's paragraph", "the keystrokes are in the room");
+        bob.run("text.insert", serde_json::json!({"text": "B"})).expect("bob types in his own paragraph");
+        sync(&mut alice);
+
+        alice.run("edit.undo", serde_json::json!({})).expect("one Undo takes the typed run back");
+        assert_eq!(
+            alice.session.doc.plain_text(StoryRef::Body),
+            "Alice's paragraph\nBBob's paragraph",
+            "the whole run is one step and bob's text stays"
+        );
+        assert!(alice.run("edit.undo", serde_json::json!({})).is_err(), "there is nothing before the run");
+        sync(&mut bob);
+        assert_eq!(bob.session.doc.plain_text(StoryRef::Body), "Alice's paragraph\nBBob's paragraph", "the room converged on the undo");
+
+        alice.run("edit.redo", serde_json::json!({})).expect("the run is replayed as one step");
+        sync(&mut bob);
+        assert_eq!(bob.session.doc.plain_text(StoryRef::Body), "AliAlice's paragraph\nBBob's paragraph", "the room converged on the redo");
+    }
+
+    /// A keystroke after a synced peer edit starts its own Undo step: the run the person typed
+    /// before the peer wrote stays a step of its own.
+    #[test]
+    fn a_synced_peer_edit_ends_the_typing_run() {
+        let doc = Document::from_text("Alice's paragraph\nBob's paragraph");
+        let relay = MockRelay::new(doc.clone());
+        let mut alice = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        let mut bob = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        attach(&mut alice, "alice", Role::Editor, Box::new(relay.connect("alice"))).expect("alice joins");
+        attach(&mut bob, "bob", Role::Editor, Box::new(relay.connect("bob"))).expect("bob joins");
+        bob.session.sel = Selection::caret(Pos::body(1, 0));
+
+        for ch in ["A", "l"] {
+            alice.run("text.insert", serde_json::json!({"text": ch})).expect("alice types");
+        }
+        bob.run("text.insert", serde_json::json!({"text": "B"})).expect("bob writes between her keystrokes");
+        assert!(sync(&mut alice) > 0, "her frame takes bob's edit");
+
+        alice.run("text.insert", serde_json::json!({"text": "i"})).expect("alice types after the peer's edit");
+        alice.run("edit.undo", serde_json::json!({})).expect("the keystroke after the peer's edit is its own step");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "AlAlice's paragraph\nBBob's paragraph", "only the new keystroke went back");
+        alice.run("edit.undo", serde_json::json!({})).expect("the earlier run is its own step");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "Alice's paragraph\nBBob's paragraph", "then the run goes back, bob's line stays");
+        sync(&mut bob);
+        assert_eq!(bob.session.doc.plain_text(StoryRef::Body), "Alice's paragraph\nBBob's paragraph", "the room converged");
+    }
+
+    /// A peer edit that arrives in the same relay batch as a keystroke also ends the run: the
+    /// submission is one sequence number further than the command's own edits.
+    #[test]
+    fn a_peer_edit_in_the_same_batch_ends_the_typing_run() {
+        let doc = Document::from_text("Alice's paragraph\nBob's paragraph");
+        let relay = MockRelay::new(doc.clone());
+        let mut alice = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        let mut bob = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        attach(&mut alice, "alice", Role::Editor, Box::new(relay.connect("alice"))).expect("alice joins");
+        attach(&mut bob, "bob", Role::Editor, Box::new(relay.connect("bob"))).expect("bob joins");
+        bob.session.sel = Selection::caret(Pos::body(1, 0));
+
+        for ch in ["A", "l"] {
+            alice.run("text.insert", serde_json::json!({"text": ch})).expect("alice types");
+        }
+        bob.run("text.insert", serde_json::json!({"text": "B"})).expect("bob writes between her keystrokes");
+        // No frame of alice's syncs bob's edit first: her next submit applies both deliveries.
+        alice.run("text.insert", serde_json::json!({"text": "i"})).expect("alice types without syncing bob first");
+
+        alice.run("edit.undo", serde_json::json!({})).expect("the keystroke is its own step");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "AlAlice's paragraph\nBBob's paragraph", "only the new keystroke went back");
+        alice.run("edit.undo", serde_json::json!({})).expect("the run before bob's edit is its own step");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "Alice's paragraph\nBBob's paragraph", "then the run goes back, bob's line stays");
+        sync(&mut bob);
+        assert_eq!(bob.session.doc.plain_text(StoryRef::Body), "Alice's paragraph\nBBob's paragraph", "the room converged");
+    }
+
+    /// A pause ends the run: after it, the next keystroke is a new Undo step (Word's own pause).
+    #[test]
+    fn a_pause_ends_the_typing_run() {
+        let doc = Document::from_text("Alice's paragraph");
+        let relay = MockRelay::new(doc.clone());
+        let mut alice = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        attach(&mut alice, "alice", Role::Editor, Box::new(relay.connect("alice"))).expect("alice joins");
+
+        for ch in ["A", "l"] {
+            alice.run("text.insert", serde_json::json!({"text": ch})).expect("alice types");
+        }
+        // A pause: the open step is older than the run's window, as it would be after a while.
+        let step = alice.collab.as_mut().and_then(|collab| collab.undo.last_mut()).expect("the run left a step");
+        step.stamp_ms -= TYPING_PAUSE_MS * 2.0;
+
+        alice.run("text.insert", serde_json::json!({"text": "i"})).expect("alice types after the pause");
+        alice.run("edit.undo", serde_json::json!({})).expect("the keystroke after the pause is its own step");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "AlAlice's paragraph", "only the keystroke after the pause went back");
+        alice.run("edit.undo", serde_json::json!({})).expect("the run before the pause is its own step");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "Alice's paragraph", "then the run goes back");
+    }
+
+    /// A caret move ends the run: the engine's typing gate closes, and the room's next keystroke is
+    /// a new Undo step.
+    #[test]
+    fn a_caret_move_ends_the_typing_run() {
+        let doc = Document::from_text("Alice's paragraph");
+        let relay = MockRelay::new(doc.clone());
+        let mut alice = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        attach(&mut alice, "alice", Role::Editor, Box::new(relay.connect("alice"))).expect("alice joins");
+
+        for ch in ["A", "l"] {
+            alice.run("text.insert", serde_json::json!({"text": ch})).expect("alice types");
+        }
+        alice.run("caret.end", serde_json::json!({})).expect("alice moves the caret away");
+        alice.run("text.insert", serde_json::json!({"text": "i"})).expect("alice types elsewhere");
+
+        alice.run("edit.undo", serde_json::json!({})).expect("the keystroke after the move is its own step");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "AlAlice's paragraph", "only the new keystroke went back");
+        alice.run("edit.undo", serde_json::json!({})).expect("the run before the move is its own step");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "Alice's paragraph", "then the run goes back");
     }
 }

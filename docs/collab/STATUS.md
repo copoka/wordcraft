@@ -606,3 +606,37 @@ merge-ready; new `origin/main` drift keeps the cycle: merge → host gate → pu
 `craft-live` to the `#8139` merge commit in its own change (`all-repin-craft-libs-merge-20261212`,
 by 2026-12-19). (3) Keep `#10743`/`#7747`/`#10081` mergeable; new `origin/main` drift keeps the
 cycle: merge → host gate → push to the fork.
+
+### 5.103 The `#10743` second review wave and its two re-reviews close twenty findings (2026-12-13, 14:4xZ)
+
+- **What moved.** `#10743`'s second CodeRabbit wave (seven threads) and the re-reviews of the two
+  fix commits (ten and three) are closed. Contract: skipped CRDT entries are recorded once per
+  named journal and version, in discovery order; an unnamed transport keeps every report; a
+  reconnect compares journal identity and replays the document instead of asking another room for
+  a tail numbered by the old one. Document: a block removal refuses when the block that survives
+  last is a table, and both insertion paths refuse a container that ends with a table before the
+  change; `RestoreRow` applies the `InsertRow` row-count and depth limits, carries each repaired
+  cell's stable id and expected flag, and checks its grid column still has a matching merge cell;
+  comment creation stays inside one story while a removal, and the explicit `RestoreComment`,
+  accept an imported pair split across stories; thread removal stages every entry, deletes markers
+  before their stories and only then mutates. Relay: fresh creations never take a sequenced comment
+  or part id; a restore must equal the latest inverse (entry, blocks, node ids, anchors); a takeover
+  binds writes and the reported lease to the current handle; the removal collector terminates on
+  cyclic ancestry.
+- **Tests.** Twenty new or updated cases: journal dedupe/order and replacement journal, journal-switch
+  full replay, insertion/removal guards, `RestoreRow` limits, moved merge cell and peer text,
+  cross-story creation versus removal, a marker in a reply story, fresh-id rejection and exact
+  restore, takeover writes and lease, and the relay-table comparison. Adapter suite: 108 unit + 32
+  conformance on truth, 103 + 31 on the PR branch.
+- **Gate** (host `agents`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `-j 4`). Full `cargo xtask ci` 9/9 on `3142c5094`: 7315 passed, 8 skipped
+  (`wordcraft-gate-wave2c.log`). The two test cases added after it re-ran the adapter suite and
+  clippy green at `5342f6a8b`. `.github` untouched; pin `craft-live bd573ed6`.
+- **PRs.** `#10743` head `7c404eb89` (truth `5342f6a8b`); `#7747` (`781d6e47b`) and `#10081`
+  (`942887369`) stay open/mergeable, heads untouched.
+- **Artifact.** `.craft/artifacts/20261213/wordcraft-10743-review-wave2-20261213.md`.
+
+**Next.** (1) Wire the adapter's per-user inverses into the window's undo/redo. (2) Re-pin
+`craft-live` to the `#8139` merge commit in its own change (`all-repin-craft-libs-merge-20261212`,
+by 2026-12-19). (3) Keep `#10743`/`#7747`/`#10081` mergeable; new `origin/main` drift keeps the
+cycle: merge → host gate → push to the fork.

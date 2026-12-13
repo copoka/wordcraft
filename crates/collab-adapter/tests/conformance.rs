@@ -7,11 +7,13 @@
 
 use std::sync::Arc;
 
+use wordcraft_collab_adapter::contract::ContractSession;
 use wordcraft_collab_adapter::edit::{Edit, EditError, FormatPatch};
 use wordcraft_collab_adapter::ids::{BlockId, IdMap, block_node_paths};
 use wordcraft_collab_adapter::relay::MockRelay;
 use wordcraft_collab_adapter::seam::{CommitRefusalCode, RefusalCode, Role, Session};
 use wordcraft_collab_adapter::session::{CommentDraft, DocSession};
+use wordcraft_collab_adapter::{ElementId, ReplicaId, TextId, TextOp};
 use wordcraft_doc::props::CharProps;
 use wordcraft_doc::{Block, Cell, Document, ListKind, Paragraph, Path, Run, StoryRef, Table};
 
@@ -788,8 +790,147 @@ fn a_session_that_lost_the_lease_cannot_write_or_commit() {
     assert_eq!(refused.code, CommitRefusalCode::Lease);
     let refused = alice.submit(Edit::InsertText { block: one, at: 1, text: "B".into() }).expect_err("the session that lost the lease does not write");
     assert_eq!(refused.code, RefusalCode::Lease, "the seam names the lease, not a generic refusal");
+    let refused = alice.submit_crdt(vec![1]).expect_err("the session that lost the lease does not publish CRDT updates");
+    assert_eq!(refused.code, RefusalCode::Lease);
 
     let committed = bob.commit().expect("the session that holds the lease commits");
     assert_eq!(committed.version, 2);
     assert_eq!(relay.head(), 1, "the refused writer sequenced nothing");
+    assert_eq!(relay.crdt_journal_len(), 0, "the refused writer journalled nothing");
+}
+
+/// A tiny grow-only set, used as the shared layer's CRDT in the passthrough case: one update adds
+/// one member, merging is union, so applying the updates in any order or twice converges. It is
+/// test code, not a type of the adapter.
+fn apply_set(state: &mut std::collections::BTreeSet<u32>, update: &[u8]) {
+    let member: [u8; 4] = update.try_into().expect("the case writes four-byte updates");
+    state.insert(u32::from_le_bytes(member));
+}
+
+#[test]
+fn crdt_updates_pass_through_lock_free_and_merge_in_any_order_or_twice() {
+    let base = document(&["one", "two"]);
+    let ids = IdMap::bind(&base, 0);
+    let one = ids.id_at(0).expect("the first paragraph");
+    let relay = MockRelay::new(base.clone());
+    let mut alice = attach(&relay, "alice", Role::Editor, &base);
+    let mut bob = attach(&relay, "bob", Role::Editor, &base);
+
+    // A structural edit takes the paragraph's scope lock. A CRDT submission names no scope and
+    // carries no base, so it is not refused `Stale` even though it was built after the lock.
+    alice.submit(Edit::InsertText { block: one, at: 0, text: "A".into() }).expect("alice types");
+    let head = relay.head();
+    assert_eq!(alice.submit_crdt(7u32.to_le_bytes().to_vec()).expect("the update does not need a base"), 1);
+    assert_eq!(bob.submit_crdt(11u32.to_le_bytes().to_vec()).expect("the other peer's update"), 2);
+    assert_eq!(relay.head(), head, "a CRDT update does not advance the edit journal");
+
+    // The same update may be submitted again: it is another journal entry, and applying both is
+    // the same state (idempotence is the shared layer's, the journal does not deduplicate).
+    let again = bob.submit_crdt(11u32.to_le_bytes().to_vec()).expect("a duplicate submission is accepted");
+    assert_eq!(again, 3);
+    assert_eq!(relay.crdt_head(), 3);
+    assert_eq!(relay.crdt_journal_len(), 3);
+
+    // A replica applies the journal in order.
+    let delivered = alice.sync_crdt().expect("alice takes the journal");
+    assert_eq!(delivered.iter().map(|entry| entry.version).collect::<Vec<_>>(), vec![1, 2, 3]);
+    let mut in_order = std::collections::BTreeSet::new();
+    for entry in &delivered {
+        apply_set(&mut in_order, &entry.update);
+    }
+    assert_eq!(in_order, std::collections::BTreeSet::from([7, 11]));
+    assert!(alice.sync_crdt().expect("the tail is empty").is_empty(), "nothing is delivered twice");
+
+    // Another replica applies the same entries backwards and with duplicates: the state matches.
+    let mut out_of_order = std::collections::BTreeSet::new();
+    for entry in delivered.iter().rev().chain(delivered.iter()) {
+        apply_set(&mut out_of_order, &entry.update);
+    }
+    assert_eq!(out_of_order, in_order, "order and repetition do not change the merge");
+
+    // A late joiner gets the whole journal in its join and applies it to the same state.
+    let mut carol = attach(&relay, "carol", Role::Viewer, &base);
+    let joined = carol.sync_crdt().expect("the join carries the journal");
+    assert_eq!(joined.len(), 3);
+    let mut late = std::collections::BTreeSet::new();
+    for entry in &joined {
+        apply_set(&mut late, &entry.update);
+    }
+    assert_eq!(late, in_order);
+
+    // The passthrough keeps the role gate: a viewer reads the journal and submits nothing.
+    let refused = carol.submit_crdt(13u32.to_le_bytes().to_vec()).expect_err("a viewer does not write");
+    assert_eq!(refused.code, RefusalCode::ReadOnly);
+    assert_eq!(relay.crdt_head(), 3, "the refused submission journalled nothing");
+}
+
+/// §1 delegation: the same edit, submitted through the shared `craft-live` contract, reaches the
+/// document primitives and converges with a peer that speaks the internal seam.
+#[test]
+fn an_edit_crosses_the_shared_contract_to_the_other_replica() {
+    let base = document(&["one", "two"]);
+    let relay = MockRelay::new(base.clone());
+    let ann = ContractSession::new(attach(&relay, "ann", Role::Editor, &base), "doc");
+    let mut bob = attach(&relay, "bob", Role::Editor, &base);
+    let second = bob.ids.id_at(1).expect("the second paragraph");
+
+    ann.submit_edit(Edit::InsertText { block: second, at: 3, text: "!".into() }).expect("the contract sequences the edit");
+    bob.sync().expect("the peer applies the sequenced edit");
+
+    assert_eq!(ann.with_session(|session| body_text(&session.doc)), vec!["one".to_owned(), "two!".to_owned()]);
+    assert_eq!(body_text(&bob.doc), vec!["one".to_owned(), "two!".to_owned()]);
+    assert_eq!(ann.with_session(|session| session.version()), 1);
+}
+
+/// The lock-free half through the shared contract: one replica submits `TextOp`s, the other takes
+/// the relay's journal, both `Texts` replicas read the same text, and replaying the entries does
+/// not move the stored state.
+#[test]
+fn a_text_op_crosses_the_shared_contract_and_a_repeat_does_not_move_the_text() {
+    let base = document(&["one", "two"]);
+    let relay = MockRelay::new(base.clone());
+    let ann = ContractSession::new(attach(&relay, "ann", Role::Editor, &base), "doc");
+    let bob = ContractSession::new(attach(&relay, "bob", Role::Editor, &base), "doc");
+    let text = TextId::new("body:0");
+    ann.create_text(&text);
+    bob.create_text(&text);
+
+    let first = ElementId { replica: ReplicaId(1), counter: 0 };
+    let second = ElementId { replica: ReplicaId(1), counter: 1 };
+    ann.submit_text(&text, TextOp::Insert { id: first, after: None, text: 'h' }).expect("ann inserts the first character");
+    ann.submit_text(&text, TextOp::Insert { id: second, after: Some(first), text: 'i' }).expect("ann inserts the next character");
+    assert_eq!(ann.text(&text).as_deref(), Some("hi"), "the author merges its own entries");
+
+    let delivered = bob.sync_texts().expect("bob takes the journal");
+    assert_eq!(delivered.len(), 2);
+    assert_eq!(bob.text(&text).as_deref(), Some("hi"), "the peer converges through the contract");
+
+    // The same entries again, in reverse: the reading and the stored state stay where they were.
+    let before = bob.text_state(&text).expect("bob has the text");
+    for entry in delivered.iter().rev().chain(delivered.iter()) {
+        bob.texts().ingest(&entry.update).expect("a repeated entry decodes");
+    }
+    assert_eq!(bob.text(&text).as_deref(), Some("hi"));
+    assert_eq!(bob.text_state(&text).expect("bob has the text"), before, "a repeat does not move the state");
+
+    // The author takes the same journal: the entries it already merged are a no-op.
+    assert_eq!(ann.sync_texts().expect("ann takes the journal too").len(), 2);
+    assert_eq!(ann.text(&text).as_deref(), Some("hi"));
+}
+
+#[test]
+fn a_removed_comments_id_is_not_given_to_a_new_comment() {
+    let base = document(&["hello world"]);
+    let seed = IdMap::bind(&base, 0);
+    let block = seed.id_at(0).expect("the paragraph");
+    let relay = MockRelay::new(base.clone());
+    let mut alice = attach(&relay, "alice", Role::Owner, &base);
+    let draft = || wordcraft_collab_adapter::session::CommentDraft { author: "alice", initials: "A", date: "2026-12-08T00:00:00Z" };
+
+    let first = alice.add_comment(block, 0, 5, "why?", draft()).expect("the comment is added");
+    alice.remove_comment(first).expect("the comment is removed");
+    // A peer that still shows the old comment must not be able to resolve the new one by its id.
+    let second = alice.add_comment(block, 0, 5, "again?", draft()).expect("the next comment is added");
+    assert!(second > first, "the removed comment's id was not handed out again: {first} then {second}");
+    assert_eq!(alice.doc.comments.len(), 1);
 }

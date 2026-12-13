@@ -18,16 +18,21 @@
 //! to, with its own version and etag, and the room holds a lease for one cabinet session at a time.
 //! A commit builds the room's `.docx`, sends the etag the previous commit returned, and a `409`
 //! comes back as [`CommitRefusal::conflict`] with the room's bytes intact as a copy.
+//!
+//! The CRDT journal is kept apart from the edit journal: [`Session::submit_crdt`] sequences an
+//! opaque shared-layer update without a scope or a base, so it is never `Stale` and never moves the
+//! edit counter, and [`Join::crdt_replay`] hands a joiner the whole journal. The bytes are never
+//! decoded here — the merge belongs to the shared layer.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use wordcraft_doc::Document;
 
-use crate::edit::{Edit, EditError, Scope, apply};
+use crate::edit::{Edit, EditError, Scope, apply, replacement_scopes};
 use crate::ids::{BlockId, IdMap};
 use crate::seam::{
-    Accepted, CommitRefusal, CommitRefusalCode, Committed, Delivery, Join, Lease, Peer, Recovered, Refusal, RefusalCode, Role, Session,
+    Accepted, CommitRefusal, CommitRefusalCode, Committed, CrdtDelivery, Delivery, Join, Lease, Peer, Recovered, Refusal, RefusalCode, Role, Session,
 };
 
 /// The cabinet session a plain [`MockRelay::connect`] peer belongs to: the cases that do not
@@ -48,9 +53,15 @@ impl MockRelay {
     }
 
     /// Open a room in front of `cabinet`.
+    ///
+    /// The room keeps the cabinet etag the document was opened at, the way the server's snapshot
+    /// does: the first commit is checked against the file the session started from, so a room that
+    /// opened before another one published cannot overwrite the newer file.
     pub fn with_cabinet(doc: Document, cabinet: MockCabinet) -> MockRelay {
         let ids = IdMap::bind(&doc, 0);
-        MockRelay { room: Arc::new(Mutex::new(Room::new(doc, ids))), cabinet }
+        let mut room = Room::new(doc, ids);
+        room.cabinet_etag = Some(cabinet.etag());
+        MockRelay { room: Arc::new(Mutex::new(room)), cabinet }
     }
 
     /// Set how long the lease may be silent before another cabinet session may take it.
@@ -114,6 +125,16 @@ impl MockRelay {
         room(&self.room).map(|room| room.journal.len()).unwrap_or(0)
     }
 
+    /// The sequence number of the last sequenced CRDT update.
+    pub fn crdt_head(&self) -> u64 {
+        room(&self.room).map(|room| room.crdt_head).unwrap_or(0)
+    }
+
+    /// How many CRDT updates the relay's journal keeps.
+    pub fn crdt_journal_len(&self) -> usize {
+        room(&self.room).map(|room| room.crdt_journal.len()).unwrap_or(0)
+    }
+
     /// The roles the room currently holds.
     pub fn roles(&self) -> BTreeMap<String, Role> {
         room(&self.room).map(|room| room.roles.clone()).unwrap_or_default()
@@ -158,7 +179,14 @@ impl Session for MockClient {
         self.role = role;
         self.replica = replica;
         self.started = true;
-        Ok(Join { version: room.head, replica, replay: room.journal_after(from), peers: room.peers() })
+        Ok(Join {
+            version: room.head,
+            replica,
+            replay: room.journal_after(from),
+            crdt_version: room.crdt_head,
+            crdt_replay: room.crdt_journal.clone(),
+            peers: room.peers(),
+        })
     }
 
     fn submit(&mut self, edit: Edit, base: u64) -> Result<Accepted, Refusal> {
@@ -181,6 +209,28 @@ impl Session for MockClient {
             return Err(Refusal::new(RefusalCode::Resync, "the peer is ahead of the relay"));
         }
         Ok(lock(&self.room)?.journal_after(since))
+    }
+
+    fn submit_crdt(&mut self, update: Vec<u8>) -> Result<Accepted, Refusal> {
+        if !self.started {
+            return Err(Refusal::new(RefusalCode::Resync, "the peer has not joined a session"));
+        }
+        let mut room = lock(&self.room)?;
+        if !room.role_of(&self.peer).may_edit() {
+            return Err(Refusal::new(RefusalCode::ReadOnly, "a viewer reads and does not write"));
+        }
+        if !room.holds_lease(&self.peer) {
+            return Err(Refusal::new(RefusalCode::Lease, "another cabinet session holds this document"));
+        }
+        room.touch_lease(&self.peer);
+        room.submit_crdt(&self.peer, update)
+    }
+
+    fn crdt_updates(&mut self, since: u64) -> Result<Vec<CrdtDelivery>, Refusal> {
+        if since > lock(&self.room)?.crdt_head {
+            return Err(Refusal::new(RefusalCode::Resync, "the peer is ahead of the relay's CRDT journal"));
+        }
+        Ok(lock(&self.room)?.crdt_after(since))
     }
 
     fn publish_presence(&mut self, at: Option<String>) -> Result<(), Refusal> {
@@ -306,6 +356,10 @@ struct Room {
     ids: IdMap,
     head: u64,
     journal: Vec<Delivery>,
+    /// The CRDT journal, sequenced apart from the edit journal: a text update is not an edit, and
+    /// its ordering never gates a structural submission.
+    crdt_head: u64,
+    crdt_journal: Vec<CrdtDelivery>,
     /// The version that last wrote each scope, for the stale rule: an edit built before it is
     /// refused rather than applied over a change it did not see. A scope is the paragraph a text,
     /// formatting or list edit names, or the table a positional row/column edit names.
@@ -334,6 +388,8 @@ impl Room {
             ids,
             head: 0,
             journal: Vec::new(),
+            crdt_head: 0,
+            crdt_journal: Vec::new(),
             locks: BTreeMap::new(),
             roles: BTreeMap::new(),
             presence: BTreeMap::new(),
@@ -413,6 +469,10 @@ impl Room {
         self.journal.iter().filter(|delivery| delivery.version > since).cloned().collect()
     }
 
+    fn crdt_after(&self, since: u64) -> Vec<CrdtDelivery> {
+        self.crdt_journal.iter().filter(|delivery| delivery.version > since).cloned().collect()
+    }
+
     fn peers(&self) -> Vec<Peer> {
         self.roles.iter().map(|(id, role)| Peer { id: id.clone(), role: *role, at: self.presence.get(id).cloned().flatten() }).collect()
     }
@@ -441,8 +501,19 @@ impl Room {
         // A scope lock is the last version that wrote the scope. An edit built before it saw a
         // state the edit's offsets or positions no longer describe, so it is refused rather than
         // applied over the change; the author syncs and rebuilds it.
-        for scope in edit.scopes() {
-            if let Some(version) = self.locks.get(&scope)
+        //
+        // A whole-table replacement overwrites more than its own shape: text inside the cells and
+        // the shape of every nested table. Its scopes are widened here, where the room's document
+        // is at hand, so a replacement built before an acknowledged edit inside that table is
+        // refused instead of copying the old cell contents over it.
+        let mut scopes = edit.scopes();
+        if let Edit::ReplaceTable { table, content, ids: minted } = &edit {
+            scopes.extend(replacement_scopes(&self.ids, &self.doc, *table, content, minted));
+            scopes.sort_unstable();
+            scopes.dedup();
+        }
+        for scope in &scopes {
+            if let Some(version) = self.locks.get(scope)
                 && *version > base
             {
                 return Err(Refusal::new(RefusalCode::Stale, format!("{scope:?} changed after version {base}")));
@@ -452,7 +523,7 @@ impl Room {
             Ok(_) => {
                 self.head = self.head.saturating_add(1);
                 let version = self.head;
-                for scope in edit.scopes() {
+                for scope in scopes {
                     self.locks.insert(scope, version);
                 }
                 self.journal.push(Delivery { version, author: peer.to_owned(), edit });
@@ -475,6 +546,17 @@ impl Room {
             }
         }
     }
+
+    /// Sequence a CRDT update. No scope lock, no base, no document: the shared layer merges it,
+    /// this journal only keeps it for catch-up. Nothing here decodes the bytes, so a duplicate
+    /// submission is simply another journal entry — applying both is the same state, which is the
+    /// idempotence the shared layer promises.
+    fn submit_crdt(&mut self, peer: &str, update: Vec<u8>) -> Result<Accepted, Refusal> {
+        self.crdt_head = self.crdt_head.saturating_add(1);
+        let version = self.crdt_head;
+        self.crdt_journal.push(CrdtDelivery { version, author: peer.to_owned(), update });
+        Ok(Accepted { version })
+    }
 }
 
 /// The block an edit names for its author, and the text it carried, when the edit has text.
@@ -484,7 +566,7 @@ impl Room {
 /// insertion at the top of the body can only be refused for its id, which is not a lost block.
 fn recoverable(edit: &Edit) -> Option<(BlockId, &str)> {
     match edit {
-        Edit::InsertText { block, text, .. } => Some((*block, text.as_str())),
+        Edit::InsertText { block, text, .. } | Edit::TrackInsert { block, text, .. } => Some((*block, text.as_str())),
         Edit::InsertParagraph { id, text, after: Some(_), .. } => Some((*id, text.as_str())),
         _ => None,
     }
@@ -674,5 +756,124 @@ mod tests {
         let refused = alice.submit(Edit::InsertText { block: one, at: 1, text: "B".into() }, 1).expect_err("the lease moved");
         assert_eq!(refused.code, RefusalCode::Lease);
         bob.submit(Edit::InsertText { block: one, at: 1, text: "C".into() }, 1).expect("the new holder writes");
+    }
+}
+
+#[cfg(test)]
+mod review_round_tests {
+    use super::*;
+    use crate::ids::IdMap;
+    use std::sync::Arc;
+    use wordcraft_doc::props::CharProps;
+    use wordcraft_doc::{Block, Cell, Paragraph, Revision, RevisionKind, Table};
+
+    fn document(texts: &[&str]) -> Document {
+        let mut doc = Document::new();
+        doc.body.clear();
+        for text in texts {
+            doc.body.push(Arc::new(Block::Para(Paragraph::with_text(text, CharProps::default()))));
+        }
+        doc
+    }
+
+    fn node_ids(ids: &IdMap, table_path: &[u32], table: &Table) -> Vec<BlockId> {
+        let mut out = Vec::new();
+        for relative in crate::ids::block_node_paths(&Block::Table(table.clone())) {
+            let mut path = table_path.to_vec();
+            path.extend(relative);
+            out.push(ids.id_for(&path).expect("an id for every node"));
+        }
+        out
+    }
+
+    #[test]
+    fn a_table_replacement_built_before_a_text_edit_inside_the_table_is_stale() {
+        let mut base = Document::new();
+        base.body.clear();
+        let mut table = Table::new(2, 1, 200.0);
+        table.rows[0].cells[0] = Cell::with_text("cell");
+        base.body.push(Arc::new(Block::Table(table.clone())));
+        let ids = IdMap::bind(&base, 0);
+        let table_id = ids.id_for(&[0]).expect("the table");
+        let cell_paragraph = ids.id_for(&[0, 0, 0, 0]).expect("the cell's paragraph");
+        let minted = node_ids(&ids, &[0], &table);
+        let relay = MockRelay::new(base);
+        let mut alice = relay.connect("alice");
+        alice.join(Role::Editor, None).expect("alice joins");
+        let mut bob = relay.connect("bob");
+        bob.join(Role::Editor, None).expect("bob joins");
+
+        alice.submit(Edit::InsertText { block: cell_paragraph, at: 0, text: "A".into() }, 0).expect("the text lands");
+        // Bob still holds the table from version 0 and submits it whole: the old cell text would
+        // overwrite what Alice typed, so the replacement is refused and rebuilt after a sync.
+        let refused = bob
+            .submit(Edit::ReplaceTable { table: table_id, content: Box::new(table), ids: minted }, 0)
+            .expect_err("the cell text changed after bob's base");
+        assert_eq!(refused.code, RefusalCode::Stale);
+        assert_eq!(relay.head(), 1, "nothing was sequenced");
+    }
+
+    #[test]
+    fn an_ancestor_replacement_makes_an_older_row_edit_on_a_nested_table_stale() {
+        let mut base = Document::new();
+        base.body.clear();
+        let mut table = Table::new(2, 1, 200.0);
+        table.rows[0].cells[0] = Cell::with_text("top");
+        let mut nested_cell = Cell::empty();
+        nested_cell.blocks = vec![Arc::new(Block::Table(Table::new(2, 1, 200.0)))];
+        table.rows[1].cells[0] = nested_cell;
+        base.body.push(Arc::new(Block::Table(table.clone())));
+        let ids = IdMap::bind(&base, 0);
+        let table_id = ids.id_for(&[0]).expect("the parent table");
+        let nested = ids.id_for(&[0, 1, 0, 0]).expect("the nested table");
+        let minted = node_ids(&ids, &[0], &table);
+        let relay = MockRelay::new(base);
+        let mut alice = relay.connect("alice");
+        alice.join(Role::Editor, None).expect("alice joins");
+        let mut bob = relay.connect("bob");
+        bob.join(Role::Editor, None).expect("bob joins");
+
+        // Replacing the parent keeps the nested table's id while its rows are rewritten.
+        alice.submit(Edit::ReplaceTable { table: table_id, content: Box::new(table), ids: minted }, 0).expect("the replacement lands");
+        let refused = bob.submit(Edit::RemoveRow { table: nested, index: 1 }, 0).expect_err("the nested table changed with its parent");
+        assert_eq!(refused.code, RefusalCode::Stale);
+        bob.submit(Edit::RemoveRow { table: nested, index: 1 }, 1).expect("the rebuilt edit lands");
+    }
+
+    #[test]
+    fn a_refused_tracked_insertion_hands_its_text_back() {
+        let base = document(&["one", "two"]);
+        let ids = IdMap::bind(&base, 0);
+        let two = ids.id_at(1).expect("the second paragraph");
+        let relay = MockRelay::new(base);
+        let mut alice = relay.connect("alice");
+        alice.join(Role::Editor, None).expect("alice joins");
+        let mut bob = relay.connect("bob");
+        bob.join(Role::Editor, None).expect("bob joins");
+
+        alice.submit(Edit::RemoveParagraph { block: two }, 0).expect("the paragraph goes");
+        let revision = Revision::new(RevisionKind::Insert, "bob", "2026-12-08T00:00:00Z");
+        let refused = bob
+            .submit(Edit::TrackInsert { block: two, at: 0, text: "typed".into(), revision: Box::new(revision) }, 0)
+            .expect_err("the block is gone");
+        assert_eq!(refused.code, RefusalCode::Gone);
+        let recovered = bob.recovered();
+        assert!(recovered.iter().any(|entry| entry.block == two && entry.text == "typed"), "the author gets the text it typed back");
+    }
+
+    #[test]
+    fn the_first_commit_is_checked_against_the_etag_the_room_opened_at() {
+        let cabinet = MockCabinet::new();
+        let doc = document(&["one"]);
+        let first = MockRelay::with_cabinet(doc.clone(), cabinet.clone());
+        let second = MockRelay::with_cabinet(doc.clone(), cabinet.clone());
+        let mut early = first.connect("early");
+        early.join(Role::Owner, None).expect("the first room joins");
+        let mut late = second.connect("late");
+        late.join(Role::Owner, None).expect("the second room joins");
+
+        late.commit(None).expect("the second room publishes first");
+        let refused = early.commit(None).expect_err("the first room opened before that commit");
+        assert_eq!(refused.code, CommitRefusalCode::Conflict, "the first commit is checked, not blind");
     }
 }

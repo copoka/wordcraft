@@ -300,11 +300,71 @@ not the app — and the socket side of the callback, which is the collaboration 
 test yet; the panel's rows are plain labels and the carets are painted decoration, so the test
 belongs with the UI branch and is recorded as an open item rather than claimed here.
 
+## The eighth increment: the lock-free `crdt.*` passthrough (2026-12-08)
+
+The seam now carries RFC-0020's other submission kind, without waiting for `Texts`: the passthrough
+is contract-shaped, and only the merge stays the shared layer's.
+
+- **Two methods, no wire type.** `Session::submit_crdt(update: Vec<u8>)` and
+  `Session::crdt_updates(since)` carry the shared layer's bytes opaquely. The adapter defines no
+  message kind, envelope or encoding; when `Texts` lands it supplies the payload and the merge, and
+  the trait is replaced by the shared contract in one `impl`. A viewer is refused `ReadOnly` and a
+  writer without the lease `Lease`, the same gates as `submit`.
+- **A journal of its own.** CRDT updates are sequenced apart from the edit journal: a text update
+  moves `crdt_head`, never `head`, and takes no scope lock, so it is never refused `Stale` and can
+  never gate a structural submission. `Join` carries `crdt_version` and `crdt_replay` (the whole
+  journal), because idempotence makes replaying everything safe for a reconnect.
+- **Client half.** `DocSession::submit_crdt` delegates without applying anything; `DocSession::sync_crdt`
+  hands the pending join replay plus the journal tail to the caller and advances `crdt_version`.
+  The adapter still owns no CRDT state — that is the point of the seam.
+- **Data the test writes.** `MockRelay` exposes `crdt_head`/`crdt_journal_len`. The conformance case
+  uses a grow-only set as the shared CRDT: it submits two members after a paragraph's scope lock,
+  submits one twice, applies the journal in order, backwards and twice on separate replicas, and
+  checks a late joiner's replay and a viewer's refusal produce the same set. 52 unit and 22
+  conformance tests pass; clippy `-D warnings`, `fmt --check` and `xtask layers` (19 crates) are
+  green on the local fallback.
+
+Deliberately not here: applying updates to the document. That is `Texts` (craft-libs #345/#3235),
+and the adapter must not grow a second CRDT to fill the wait.
+
+## The review round: what the first fresh review found (2026-12-08)
+
+The first CodeRabbit round on the head that carries all eleven increments returned eighteen
+findings; each was checked against the code, fixed where it held, and covered by a test. The
+shapes worth remembering:
+
+- **A whole-table replacement is not one scope.** It carried only `Scope::Shape(table)`, so a
+  merge built before a peer's acknowledged typing in one of its cells overwrote that text, and a
+  nested table kept its id while its rows changed under an older positional edit. The relay now
+  widens the replacement's scopes to every paragraph and every nested table it overwrites and
+  records, so the later submission is `Stale` and is rebuilt instead (`replacement_scopes`).
+- **The grid walk counted from zero.** A row with `w:gridBefore`, or one that ended before the
+  inserted column, put the new cell somewhere other than the column, and the removal could not
+  reach it. Column insert and removal now refuse such a table before it changes; a column removal
+  also batches its cell and row removals into one `remove_many_in` pass instead of two scans per
+  cell under the room lock.
+- **Half-restored things.** A revision restore applied its fragments one by one and could fail
+  after the first; it now builds the paragraph on a copy and publishes it whole. A thread whose
+  start marker was gone removed the stories before discovering it; markers are resolved first.
+  A range that would keep one half of a content control is refused rather than duplicated.
+- **Identities.** Thread restore validates comment, part and node ids across the whole batch; a
+  new comment no longer takes a removed comment's id; `TrackInsert` refused `Gone` hands its text
+  back like `InsertText`; a refused CRDT tail keeps the join replay for the next call; the first
+  cabinet commit is checked against the etag the room opened at.
+- **Depth.** List references, comment anchors and the replacement scopes use the adapter's own
+  paragraph walk to `MAX_TABLE_DEPTH`, not `Document::para_paths` (which stops at 16).
+
+Tests: 67 unit and 23 conformance pass; clippy `-D warnings`, `fmt --check` and `xtask layers`
+(19 crates) are green on the local fallback.
+
 ## What the next increment owes
 
 1. The shared contract supersedes `seam::Session` once craft-libs #3235 lands (measured above); the
    adapter delegates instead of declaring.
-2. The `crdt.*` passthrough for text once `Texts` exists.
+2. (delivered) The `crdt.*` passthrough for text: increment 8 carries the bytes, and the ninth
+   increment puts `craft_live::Texts` behind the seam — `TextStore` owns the merge and the journal
+   replay, `ContractSession::submit_text`/`sync_texts` are the payload path, and the seam's own
+   `submit_crdt` stays the opaque wire form.
 3. (delivered) The cabinet commit surface and the lease behind the seam, and their app-side call
    sites. Increment 7 put `Session::commit`/`Session::lease` behind the seam. The app-side
    counterparts live on the UI branch (`feature/realtime-collaboration`): `Collab::commit` on the
@@ -314,3 +374,109 @@ belongs with the UI branch and is recorded as an open item rather than claimed h
    Binding the adapter object itself to the panel is the app-side migration, not a separate owe:
    the adapter's `Session` is synchronous and the app's transport is a queue, so the two meet when
    the shared contract (§1) replaces the seam. While both lines exist, no second panel is written.
+
+## The contract increment: `craft-live` and the §1 delegation (2026-12-12)
+
+The shared live-session contract exists: storytold/craft-libs#8139 (`craft-live`, head
+`bd573ed6`) carries the session, presence, invites, conversation and `Texts` traits with an
+in-process `MockHub`. The merge is not on the critical path (ADR-0027), so the crate is pinned by
+the ADR-0016 §3 fork rule in the workspace manifest:
+
+```toml
+craft-live = { git = "https://github.com/copoka/craft-libs", rev = "bd573ed6ab04b057d404bc99ec2ea3a67c9ec2da", version = "0.1.0" }
+```
+
+That revision is `copoka/craft-libs` `feat/live-session-contracts`; it is the documented
+house-rule-10 exception while #8139 is open. Re-pinning to the merge commit is its own change once
+the PR lands, not part of this increment.
+
+`crates/collab-adapter/src/contract.rs` is the §1 delegation: `ContractSession` implements
+`craft_live::Session` over an already joined `DocSession`. `submit` hands the app's `Edit` to the
+replica's own `submit`, so the document half (`edit`, `ids`, `session`), every inverse and all
+existing cases are unchanged. `join` reports the session, peer and replica the replica already
+has; `acquire`/`refresh`/`release`/`leave` keep a scope table on the wrapper; a viewer is refused
+`ReadOnly` and a command without its scope is `LockRequired`.
+
+The forms do not line up one for one, so the seam stays the internal compatibility layer:
+
+- the contract's `Body` carries opaque bytes and `Edit` has no wire form on this line — the
+  wrapper queues the edit and sends a token, which is honest for an in-process backend but not a
+  wire format;
+- `craft_live::Session` has no `receive`/tail call, no author per entry, and no commit or lease;
+  those stay on `seam::Session` and `DocSession`; `join` answers an empty tail;
+- presence is a separate contract trait and stays with the app's panel; `leave` drops local
+  scope locks only;
+- `Owner` maps to `Edit` (commit policy stays adapter-side) and the contract's `Comment` maps to
+  the adapter's `Editor` until a finer gate exists;
+- `Stale`, `Gone`, `Lease`, `Unsupported`, `BadRequest`, `NoReplica` and `Resync` have no contract
+  counterpart and arrive as `SessionError::Invalid` with the adapter code in words;
+- the `crdt.*` body now reaches the replica's own journal through `DocSession::submit_crdt`
+  (a viewer is refused `ReadOnly`, a writer without the lease `Lease`); applying the journal is
+  still `Texts`, and `join`'s tail stays empty because the contract has no tail call.
+
+The cases: 74 unit tests (seven in `contract.rs`) and 24 conformance tests, the new ones
+`an_edit_crosses_the_shared_contract_to_the_other_replica` (submitting through
+`craft_live::Session` and converging with a peer on the internal seam) and two on a `Body::Crdt`
+reaching the replica's journal without moving the edit head. `fmt`, `clippy -D warnings` and the full
+`cargo xtask ci` gate ran on the build host.
+
+## The contract line carries the adapter half of increments 8–11; `#7747` is replaced (2026-12-12)
+
+`docs/collab/STATUS.md` §5.71–§5.75 numbers four increments after the seventh. They split in two:
+
+- the app-side half of 8, 9 and 10 — the lease on the app sessions and the kittest panel
+  (`8018bd3ee`), the two-client host run with the snapshot/caret fixes (`01da135c6`), and the
+  retirement of the host-owned commit path (`c684d802e`, ADR WC-0011) — needs the in-tree
+  `crates/collab-*` stack and the UI branch's transport. The shared-contract path replaces that
+  stack, so those commits stay on `feature/realtime-collaboration` as the reference wiring; they
+  are not copied onto the adapter-only line, and the panel is not written twice.
+- the adapter half — lock-free `crdt.*` (`570892983`, the eighth increment in this document) and
+  its review round (`781d6e47b`) — is carried onto `feat/collab-adapter-contract` by cherry-pick.
+  After the two picks the document half (`ids`, `edit`, `session`, `relay`, `seam`) and every
+  conformance case but the contract one are byte-identical to `#7747`'s head `781d6e47b`; the
+  difference is exactly `contract.rs`, its dependency, its module registration and one case.
+
+The `crdt.*` contract gap of the section above is closed here: `Body::Crdt` hands its payload to
+`DocSession::submit_crdt` and returns the CRDT journal point, never the edit head; a viewer is
+refused `ReadOnly`. The remaining gaps (no tail, no author, no commit/lease, separate presence,
+opaque body, refusal mapping) are trait shapes and stay as listed.
+
+**`#7747`: replaced, not rebuilt.** Rewriting its head would move `781d6e47b` and drop the 39
+resolved review threads, while the document half is identical and that review still applies. The
+successor is `#10743` (`feat/collab-adapter-contract-pr`): `#7747`'s head `781d6e47b` plus one
+commit — `contract.rs`, `texts.rs`, `lib.rs`, the conformance cases, this document and the
+`craft-live` pin in the crate manifest. Its diff touches no `.github` file, so the fork deploy key
+pushes it; a branch cut from `origin/main` or from the truth line carries upstream workflow edits in
+the push range and is refused (`docs/collab/STATUS.md` §5.97 records the rule). When craft-libs#8139
+lands, the pin moves to the merge commit in its own change.
+
+## The ninth increment: the `crdt.*` journal through `craft_live::Texts` (2026-12-12)
+
+The eighth increment left the merge to the shared layer; this one delivers it on the contract line
+without touching the document half.
+
+- **`TextStore` is the adapter's `Texts` replica.** `crates/collab-adapter/src/texts.rs` implements
+  `craft_live::Texts` over the shared `RgaEngine`: `create`/`apply`/`state`/`text` per `TextId`,
+  bound to one `DocumentId`. The state is the shared engine's opaque value; the adapter never looks
+  inside it.
+- **A journal entry is a `TextOp`, not opaque bytes.** `TextUpdate` is `(TextId, TextOp)` and
+  `encode_text_update`/`decode_text_update` are its little-endian wire form. A malformed entry is a
+  `TextUpdateError`, never a panic and never a guess, and `Body::Crdt` decodes before it sequences.
+- **Repeat and order are safe by construction.** The engine's merge is commutative, and `TextStore`
+  also records the operations it merged, so replaying a journal entry leaves the stored state
+  byte-identical instead of appending a duplicate. `sync_texts` materialises a text a joiner has not
+  seen and merges the relay's journal; a reconnect replays it without moving a state it already has.
+- **The contract surface.** `ContractSession::submit_text` submits a `TextOp` as a lock-free
+  `Body::Crdt`; `sync_texts` takes the journal; `create_text`/`text`/`text_state` read the local
+  replica. `Body::Crdt` still sequences through `DocSession::submit_crdt` and never moves the edit
+  head or an inverse; the seam's own `submit_crdt` stays opaque and unchanged.
+- **The case.** `a_text_op_crosses_the_shared_contract_and_a_repeat_does_not_move_the_text` submits
+  two inserts through two `ContractSession`s on one relay: the author's and the peer's `Texts`
+  replicas both read `hi`, and replaying the journal backwards and twice leaves `text` and the
+  stored `TextState` where they were. Unit cases cover the codec round-trip, a malformed entry and a
+  store refusing another document.
+
+The seventh- and eighth-increment gaps that are trait shapes (no tail, no author, no commit/lease,
+separate presence, refusal names) are unchanged; this increment only makes the lock-free half's
+payload and merge the shared layer's.
+

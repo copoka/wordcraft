@@ -812,3 +812,34 @@ it only if Word parity asks.
 cycle: merge → host gate → push to the fork. (2) Re-pin `craft-live` only if a `#8139`/`#8201`
 merge moves the head (`all-repin-craft-libs-merge-20261212`, by 2026-12-19). (3) A formatting
 run or a paste still starts its own undo step; group it only if Word parity asks.
+
+### 5.110 TASK §7's server line reaches truth (2026-12-14, 02:1xZ)
+
+- **What moved.** The fifteenth increment: `crates/collab-server` on truth (`df86dfc1e`), a fresh
+  slice against the `craft-live` pin `83724dbd`, not a port of `apps/collab-server` (7 files,
+  5851 lines on the 169-commit journal branch). 1442 lines of server code plus 289 test lines:
+  one `craft_live_relay::Relay` per document behind a room map, a file journal implementing
+  `craft_live_relay::Journal`, an RFC 6455 listener with JSON frames and HS256 tickets,
+  `/healthz`/`/metrics`, and bounds on rooms, peers, frame, head and ticket size.
+- **The journal.** `src/store.rs`: length + envelope + the first eight bytes of SHA-256.
+  `Relay::with_journal` replays the same tail after a restart; a torn tail is truncated at open, a
+  whole record with a wrong checksum is refused. `src/auth.rs` requires the application
+  (`wordcraft`) or the live audience, the document, a known role and `exp`; a ticket never reaches
+  a log or an error.
+- **What stays out.** The cabinet commit and lease stay on the seam, model/docx snapshots and TLS
+  termination on the journal line; ES256 remains there too (this slice is HS256).
+- **Checks** (host `agents`, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9: 7421 tests run, 7421 passed, 8 skipped. The six
+  new integration cases cover health/metrics, two-peer convergence with a viewer refusal, a held
+  scope, an expired ticket, restart replay and the torn/corrupt journal
+  (`wordcraft-gate-server-7.log`). `crates/collab-adapter` now takes `craft-live` from
+  `[workspace.dependencies]`; `Cargo.lock` gains `craft-live-relay` only. `.github` untouched.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`) and `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; this slice is truth-only and moves no PR head.
+- **Artifact.** `docs/collab/adapter-increment.md` (increment 15) and this record.
+
+**Next.** (1) An increment that points the cabinet's client transport at the listener (ticket in
+the join frame, resume by sequence) in its own change. (2) Keep `#10743`/`#7747`/`#10081`
+mergeable; new `origin/main` drift keeps the cycle: merge → host gate → push to the fork. (3)
+Re-pin `craft-live` only if a `#8139`/`#8201` merge moves the head
+(`all-repin-craft-libs-merge-20261212`, by 2026-12-19).

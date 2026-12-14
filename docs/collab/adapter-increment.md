@@ -645,3 +645,42 @@ header, and names where a section is met only at the seam.
 
 Gate: fmt and the acceptance harness on the build host; `.github` untouched; the `craft-live` pin
 stays `83724dbd`.
+
+## The fifteenth increment: TASK §7's server line reaches truth (2026-12-14)
+
+The sync server lived only on the journal branch (`apps/collab-server`: seven files, 5851 lines
+over 169 commits). Truth gains `crates/collab-server` as a fresh slice against the same
+`craft-live` pin (`83724dbd`), built on the shared relay instead of a copy of the old wire types.
+
+- **The room.** `src/lib.rs`: one `craft_live_relay::Relay` per document in a room map keyed by the
+  document a ticket names; default bounds of 64 rooms and 64 peers; presence is latest-wins and
+  never journalled; a command's scope must be held, a `view` is refused at submit.
+- **The journal.** `src/store.rs` implements `craft_live_relay::Journal` as one append-only file
+  per room: length, envelope, the first eight bytes of SHA-256. The relay appends before
+  acknowledging; `Relay::with_journal` replays the same tail after a restart. A torn tail is
+  truncated at open (it was never acknowledged); a whole record with a wrong checksum is refused.
+- **The transport.** `src/frame.rs` is the server side of RFC 6455 — masked client frames,
+  unmasked answers, a 1 MiB cap checked before allocation — plus the JSON frames: `Join` with the
+  ticket in the first frame, `Acquire`/`Refresh`/`Release`, `Submit` with an opaque base64 body,
+  `Presence`, `Ping`, `Leave`. `src/server.rs` answers `GET /healthz` and `GET /metrics` before any
+  upgrade and serves one thread per socket.
+- **The tickets.** `src/auth.rs` verifies HS256 against `COLLAB_JWT_SECRET` and requires the
+  application (`wordcraft`) or the live audience, the document, a known role and an unexpired
+  `exp`. Neither a token nor a payload reaches a log or an error.
+- **The limits.** 1 MiB frame, 64 KiB head, 8 KiB ticket, 64 rooms and 64 peers by default
+  (`COLLAB_MAX_ROOMS`/`COLLAB_MAX_PEERS`), and a 256-frame outbox per peer whose overflow drops a
+  frame rather than stalling a submit.
+- **What stays out.** The cabinet commit callback, the lease, model/docx snapshots and TLS
+  termination stay on the journal line and the seam; ES256 stays there too. This slice carries the
+  operating line TASK §7 names, not the old `apps/collab-server` tree.
+- **The cases.** Six in `tests/it/main.rs`: health and metrics without a ticket; two peers see one
+  ordered entry and a viewer is refused; a held scope refuses the second writer until it is
+  released; an expired ticket is refused; a restart replays the journal and the sequence from
+  disk; a torn tail is dropped while a corrupt record is refused.
+
+Gate: `cargo xtask ci` 9/9 on host `agents` (7421 passed, 8 skipped); `.github` untouched; the
+`craft-live` pin stays `83724dbd`.
+
+**Next.** (1) Point the cabinet's client transport at the listener (ticket in the join frame,
+resume by sequence) in its own increment. (2) Keep `#10743`/`#7747`/`#10081` mergeable. (3)
+Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head.

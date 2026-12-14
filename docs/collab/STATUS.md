@@ -904,3 +904,37 @@ encoding. (2) Presence publishing from the link, and TLS in front of the listene
 **Next.** (1) Split the edit and `crdt.*` journals on the wire so the room carries `Texts`. (2)
 Presence from the window's link and TLS in front of the listener. (3) Keep the three PRs
 mergeable; new `origin/main` drift keeps merge → host gate → fork push.
+
+### 5.113 One room stream split into two journals: the room carries `Texts` (2026-12-14, 07:0xZ)
+
+- **What moved.** Increment 18 (`ddb61ccac`). `crates/collab-cabinet` derives the seam's two
+  journals from the room's one sequence: `edit_wire` numbers commands and
+  `crdt_journal`/`crdt_wire` number `crdt.*` bodies, each in the room's order. `DocSession` sees a
+  contiguous edit journal with no gap where a text body took a sequence, and the shared `Texts`
+  line runs beside it; the `Unsupported` refusal for a room holding a text update is gone.
+- **Versions and submission.** `submit` and `submit_crdt` find their own room sequence in the
+  link's journal and report the count on their line, so a peer's entry sequenced in between is
+  numbered by position. The per-scope stale gate records edit versions. A resume by an adapter
+  version joins the whole journal, splits it and hands over the edits after that version; the text
+  replay is the whole text journal, idempotent by the shared layer's merge.
+- **Presence.** Publishing already crossed the link; the new case pins the window panel's
+  contract: latest-wins across two peers, and a departed peer leaves the panel.
+- **Cases.** Two new in `crates/collab-server/tests/cabinet/seam.rs` over a real socket and
+  upgrade: one edit and one text update through one room (edit and text versions 1/1 at room
+  sequence 2), a late join taking both replays, and a text update ordered after an edit converging
+  on both peers; presence latest-wins and a departure. The stale case now joins after the edit and
+  proves the rebuilt submission lands at version 2. Ten cabinet cases total.
+- **Drift.** `origin/main` `a1b257314` (4 commits, HTML row-group depth limits) merged as
+  `aaf3be7ad`; the range touches no `.github/workflows/*`.
+- **Checks** (host `agents`, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`, `-j 4`). Full
+  `cargo xtask ci` 9/9: 7451 run, 7451 passed, 8 skipped. A first run under host load 30 failed
+  only the layout megabyte-word timing test (15.3 s against its bound); the isolated rerun passed
+  in 2.4 s and the full rerun was green. `.github` untouched; pin `83724dbd`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; this slice is truth-only.
+- **Artifact.** `docs/collab/adapter-increment.md` (increment 18) and this record.
+
+**Next.** (1) TLS in front of the listener, and a ticket refresh exercised from the window's link.
+(2) Wire the window's `Texts` replica to `DocSession`, so the cabinet room carries text operations
+from the app, not only in tests. (3) Keep the three PRs mergeable; new `origin/main` drift keeps
+merge → host gate → fork push.

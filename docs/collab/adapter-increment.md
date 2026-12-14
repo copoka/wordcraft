@@ -733,3 +733,52 @@ untouched; the `craft-live` pin stays `83724dbd`.
 encoding, which is its own increment. (2) Presence publishing from the cabinet link, and TLS in
 front of the listener. (3) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live` only when
 a `#8139`/`#8201` merge moves the head.
+
+## The seventeenth increment: the edit on the wire and the seam over the link (2026-12-14)
+
+The listener and the cabinet's link existed; an application still could not use them, because the
+document half writes against `seam::Session` and no `Body` carried an `Edit`. This increment adds
+the encoding and the transport-backed session, and closes the loop with two clients on one room.
+
+- **The encoding.** `crates/collab-adapter/src/encoding.rs`: a versioned JSON envelope
+  (`{"v":1,"base":n,"edit":…}`). Every value an `Edit` carries already round-trips through serde
+  (`Run`, `InlineObject`, `Block`, `Table`, `Comment`, `Revision`), so a second binary serializer
+  would only be a second copy of the same model. A body of another envelope version is
+  `EncodingError::Version`, refused rather than guessed by a peer build that does not know the form.
+- **The scopes.** `Edit::scopes` already names the paragraph or the table shape two writes are
+  ordered by; `wire_scopes` spells them for the room's lock table
+  (`wordcraft:paragraph:<id>`, `wordcraft:shape:<id>`), and `body_scope` picks the one the command
+  body carries. A structural edit has no scope and is id-addressed, so its body takes the room's
+  `wordcraft:edit` mutex.
+- **The session.** `crates/collab-cabinet` (L6) implements `seam::Session` over `collab-client`'s
+  link. `join` dials with the ticket in the frame and maps `Resume::New`/`Resume::After` to the
+  seam's `since`; a resume point the room cannot serve stays `Resync` and `DocSession::reconnect`
+  falls back to the document. `receive` decodes the room's entries into `Delivery`s; `peers` maps
+  the latest presence record per peer; `journal_id` names listener + document so a reconnect knows
+  it is the same room.
+- **The stale gate.** The listener sequences a command only while its scope is held, but it never
+  applies the edit, so the adapter's per-scope rule is checked before submission: a drain learns
+  the last sequence that wrote every scope, and an edit built before one of them is `Stale` with
+  nothing sent. The submission then acquires its scopes, sends the body, and releases them; a lock
+  lost to a concurrent writer is `Stale` too, because the retry belongs after a sync.
+- **What the wire does not carry.** The room has no cabinet commit callback, no document lease and
+  no recovery handback; `commit` answers `Unavailable` (an editor `ReadOnly`), `lease` is `None`,
+  `recovered` is empty. The listener numbers a `crdt.*` body in the same journal as an edit, so a
+  room that holds one is refused `Unsupported` instead of handing the adapter a gap; the shared
+  `Texts` line stays on the in-process relay until the two journals are split on the wire.
+- **The cases.** Four in `crates/collab-server/tests/cabinet/seam.rs`, each over a real socket and
+  upgrade: two cabinet peers type, a late join reads the journal and an existing node keeps its id,
+  a caret reaches the other panel; an edit built before a paragraph changed is refused `Stale` and
+  the rebuilt one lands; a reconnect with a refreshed ticket replays only the missed tail; a viewer
+  reads and is refused `ReadOnly`. The four earlier cabinet cases stay green beside them.
+- **Layering.** `collab-cabinet` is L6 (`collab-adapter` and `collab-client` are L5), registered in
+  the layering table; the server's test crate carries the two-client case as a dev-dependency.
+
+Gate: `cargo xtask ci` 9/9 on host `agents` (7449 run, 7449 passed, 8 skipped; the first run
+tripped the host's full disk in an unrelated UI test, cleaned and reran green); `.github`
+untouched; the `craft-live` pin stays `83724dbd`.
+
+**Next.** (1) Split the edit and `crdt.*` journals on the wire so a room can carry the shared
+`Texts` line; the adapter then stops refusing a CRDT entry. (2) Presence publishing from the
+window's link and TLS in front of the listener. (3) Keep `#10743`/`#7747`/`#10081` mergeable;
+re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head.

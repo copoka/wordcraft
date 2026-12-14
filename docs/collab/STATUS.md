@@ -874,3 +874,33 @@ Re-pin `craft-live` only if a `#8139`/`#8201` merge moves the head
 **Next.** (1) The transport under the adapter seam: `impl seam::Session` needs the `Edit`↔`Body`
 encoding. (2) Presence publishing from the link, and TLS in front of the listener. (3) Keep
 `#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live` only when `#8139`/`#8201` merge.
+
+### 5.112 The edit crosses the wire; the cabinet session runs on the link (2026-12-14, 05:0xZ)
+
+- **What moved.** Increment 17. `collab-adapter/src/encoding.rs` gives `Edit` a versioned JSON
+  envelope carrying the base it was built on (serde derives on `Edit`, its payloads and `BlockId`;
+  the document types already round-tripped), and `wire_scopes`/`body_scope` spell `Edit::scopes`
+  for the listener's lock table. `crates/collab-cabinet` (L6) implements `seam::Session` over
+  `collab-client`: join maps `Resume::New`/`After` and narrows the wire replica, receive decodes
+  entries, peers map presence, `journal_id` names listener + document.
+- **The stale gate.** A submission drains, learns the last sequence that wrote each scope, refuses
+  `Stale` if one moved past `base` (nothing sent), then acquires, sends and releases its scopes; a
+  lost lock is `Stale` for the retry after a sync. Structural edits take `wordcraft:edit`.
+- **The wire's limits.** No commit callback, lease or recovery: `commit` is `Unavailable` (editor
+  `ReadOnly`), `lease` `None`, `recovered` empty. A `crdt.*` body shares the edit journal, so a
+  room holding one is refused `Unsupported`; `Texts` stays on the in-process relay.
+- **Cases.** Four in `crates/collab-server/tests/cabinet/seam.rs` (real socket and upgrade): two
+  peers converge and an existing node keeps its id, a caret reaches the other panel; a stale edit
+  is refused and the rebuilt one lands; a reconnect with a refreshed ticket replays the missed
+  tail; a viewer reads and is refused `ReadOnly`. The four earlier cabinet cases stay green.
+- **Checks** (host `agents`, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`, `-j 4`). Full
+  `cargo xtask ci` 9/9: 7449 run, 7449 passed, 8 skipped (`wordcraft-gate-inc17.log`; the first
+  run hit the host's full disk in a UI test, cleaned and rerun green).
+  `xtask layers` 24 crates, no violations. `.github` untouched; pin `83724dbd`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; this slice is truth-only.
+- **Artifact.** `docs/collab/adapter-increment.md` (increment 17) and this record.
+
+**Next.** (1) Split the edit and `crdt.*` journals on the wire so the room carries `Texts`. (2)
+Presence from the window's link and TLS in front of the listener. (3) Keep the three PRs
+mergeable; new `origin/main` drift keeps merge → host gate → fork push.

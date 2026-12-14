@@ -1289,3 +1289,29 @@ by reference if the cabinet's limit moves.
 fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
 (3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
 by reference if the cabinet's limit moves.
+
+### 5.127 `origin/main` `fad5d0021` merged (2026-12-14, 22:5xZ)
+
+- **What moved.** Merge `origin/main` `fad5d0021` (#6957/#10529/#10528/#10526/#10886/#10881,
+  +22 commits after `1c000bd2d`, 21 files +488/-49) into `collab/integration` as `8dd90ad9e`
+  (parents `011e3b186` + `fad5d0021`, `--no-ff`, no conflicts). The stream is CMYK JPEG over-cap
+  probing and conversion charging (#10881), display-equation fence wrapping at interior operators,
+  RTL boundary punctuation, CSV BOM and UTF-32 fragment handling, shared bounded read limit
+  (#8917), picture vertical alignment in table cells (#6939), dialogs caption field with a long
+  preview (#8043), plus progress docs. `.github` tree, the `83724dbd` craft-live pin and
+  `Cargo.lock` are byte-identical before and after; `origin/main` is an ancestor (behind 0).
+- **Gate** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `8dd90ad9e`: fmt, clippy, test (7577 run,
+  7577 passed, 8 skipped — 11 more than §5.126), i18n-report, language, doctest, assets, layers
+  and wasm green (`.craft/artifacts/20261214/wordcraft-gate-main-fad5d0021.log`).
+- **Push.** FF `011e3b186 → 8dd90ad9e` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `origin/main` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261214/wordcraft-main-drift-fad5d0021-20261214.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
+(3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
+by reference if the cabinet's limit moves.

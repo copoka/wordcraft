@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use craft_live::{DocumentId, ElementId, ReplicaId, Role as LiveRole, TextId, TextOp, Texts};
 use wordcraft_collab_adapter::edit::apply;
 use wordcraft_collab_adapter::seam::{Cursor, RefusalCode, Role, Session};
-use wordcraft_collab_adapter::{DocSession, Edit, TextBridge, TextStore, TextUpdate, decode_text_update, encode_text_update};
+use wordcraft_collab_adapter::{BlockId, DocSession, Edit, TextBridge, TextStore, TextUpdate, decode_text_update, encode_text_update};
 use wordcraft_collab_cabinet::CabinetSession;
 use wordcraft_collab_client::Endpoint;
 use wordcraft_doc::props::CharProps;
@@ -38,6 +38,39 @@ fn sync_until(session: &mut DocSession, expected: &str) {
             return;
         }
         assert!(Instant::now() < deadline, "the replica still reads {:?}", session.text());
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Take the room's text tail until the lock-free store reads `expected`: the listener delivers a
+/// peer's structured edit and its text updates in separate frames, so a structured sync may
+/// return before the text replay lands on this socket.
+fn sync_store_until(session: &mut DocSession, store: &TextStore, text: &TextId, expected: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        for delivery in session.sync_crdt().expect("the text tail is taken") {
+            store.ingest(&delivery.update).expect("the entry decodes");
+        }
+        if store.read(text).as_deref() == Some(expected) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the text store still reads {:?}", store.read(text));
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Take the room's text tail until the authoring bridge reads `expected` for `block`.
+fn sync_bridge_until(session: &mut DocSession, bridge: &mut TextBridge, block: BlockId, expected: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        for delivery in session.sync_crdt().expect("the text tail is taken") {
+            let update = decode_text_update(&delivery.update).expect("the entry is a text operation");
+            bridge.merge(&update);
+        }
+        if bridge.text(block).as_deref() == Some(expected) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the text bridge still reads {:?}", bridge.text(block));
         thread::sleep(Duration::from_millis(20));
     }
 }
@@ -185,9 +218,7 @@ fn the_room_carries_the_text_line_beside_the_document_line() {
 
     sync_until(&mut alice, "hello world!");
     assert_eq!(alice.version(), 2, "the edit line numbers commands only");
-    for delivery in alice.sync_crdt().expect("alice takes both text entries") {
-        alice_texts.ingest(&delivery.update).expect("the entry decodes");
-    }
+    sync_store_until(&mut alice, &alice_texts, &text, "ab");
     assert_eq!(alice_texts.read(&text).as_deref(), Some("ab"));
     assert_eq!(alice.crdt_version(), 2);
     stop(&state, addr, handle);
@@ -218,10 +249,7 @@ fn a_windows_text_operations_cross_the_cabinet_text_line() {
 
     // Bob takes both lines: the document and the text replica read the same characters.
     sync_until(&mut bob, "hello world");
-    for delivery in bob.sync_crdt().expect("bob takes the text replay") {
-        let update = decode_text_update(&delivery.update).expect("the entry is a text operation");
-        bob_texts.merge(&update);
-    }
+    sync_bridge_until(&mut bob, &mut bob_texts, block, "hello world");
     assert_eq!(bob_texts.text(block).as_deref(), Some("hello world"));
     assert_eq!(alice_texts.text(block), bob_texts.text(block), "the two text replicas converged");
 
@@ -232,10 +260,7 @@ fn a_windows_text_operations_cross_the_cabinet_text_line() {
         bob.submit_crdt(encode_text_update(&update)).expect("the character reaches the text line");
     }
     sync_until(&mut alice, "hello world!");
-    for delivery in alice.sync_crdt().expect("alice takes bob's text entries") {
-        let update = decode_text_update(&delivery.update).expect("the entry decodes");
-        alice_texts.merge(&update);
-    }
+    sync_bridge_until(&mut alice, &mut alice_texts, block, "hello world!");
     assert_eq!(alice.text(), bob.text(), "the document converged");
     assert_eq!(alice_texts.text(block).as_deref(), Some("hello world!"));
     assert_eq!(alice_texts.text(block), bob_texts.text(block), "the text replicas converged");
@@ -261,13 +286,21 @@ fn author_text(session: &mut DocSession, bridge: &mut TextBridge, edit: &Edit) {
 
 /// Take the room's tail: every new command and every new text operation, the text opening and
 /// being projected into the document.
-fn take_room(session: &mut DocSession, bridge: &mut TextBridge) {
-    session.sync().expect("the edit tail is taken");
-    for delivery in session.sync_crdt().expect("the text tail is taken") {
-        let update = decode_text_update(&delivery.update).expect("the entry is a text operation");
-        bridge.merge(&update);
+fn take_room_until(session: &mut DocSession, bridge: &mut TextBridge, block: BlockId, expected: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        session.sync().expect("the edit tail is taken");
+        for delivery in session.sync_crdt().expect("the text tail is taken") {
+            let update = decode_text_update(&delivery.update).expect("the entry is a text operation");
+            bridge.merge(&update);
+        }
+        bridge.project(&mut session.doc, &mut session.ids).expect("the text line reaches the document");
+        if bridge.text(block).as_deref() == Some(expected) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the text bridge still reads {:?}", bridge.text(block));
+        thread::sleep(Duration::from_millis(20));
     }
-    bridge.project(&mut session.doc, &mut session.ids).expect("the text line reaches the document");
 }
 
 #[test]
@@ -289,8 +322,8 @@ fn two_cabinets_typing_concurrently_converge_on_the_text_line() {
     assert_eq!(bob.version(), 0, "and it takes no scope");
     assert_eq!(state.room(DOC).expect("room lookup").map(|room| room.sequence()), Some(2), "the room journaled two text entries");
 
-    take_room(&mut alice, &mut alice_texts);
-    take_room(&mut bob, &mut bob_texts);
+    take_room_until(&mut alice, &mut alice_texts, block, "AhelloB");
+    take_room_until(&mut bob, &mut bob_texts, block, "AhelloB");
     assert_eq!(alice.text(), "AhelloB", "both concurrent characters survived the merge");
     assert_eq!(alice.text(), bob.text(), "the two documents converged");
     assert_eq!(alice_texts.text(block).as_deref(), Some("AhelloB"), "the text replicas read the merged paragraph");

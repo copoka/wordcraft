@@ -1018,3 +1018,35 @@ mergeable; new `origin/main` drift keeps merge → host gate → fork push.
 **Next.** (1) Wire the window's `Texts` replica to `DocSession`, so the room carries text operations
 from the app. (2) Carry the cabinet's commit callback and lease over the wire. (3) Keep the three PRs
 mergeable; new `origin/main` drift keeps merge → host gate → fork push.
+
+### 5.117 The window's text operations cross the room's text line; drift `d63e7af4c` (2026-12-14, 13:4xZ)
+
+- **Increment 20.** `d516b60cd`. `crates/collab-adapter/src/text_bridge.rs` seeds a `TextStore` from
+  the document a window joins on (one text per paragraph, keyed by `block:<id>`) and maps
+  `InsertText`, `DeleteRange` and `InsertFragment` (and a new paragraph's text) against the
+  command's pre-reading; a stale reading contributes nothing instead of moving a character. The base
+  is seeded on `ReplicaId(u64::MAX)` so an authored character sorts after its anchor and before the
+  next seeded one.
+- **The window.** `ui-egui::collab::Collab` owns the bridge: seeded at `attach`, publishes a
+  successful structured edit's characters on the lock-free line, merges the room's text replay on
+  `sync` and `reconnect`. A text-line refusal never loses a document edit — the structured line
+  stays authoritative.
+- **Cases.** Two at the window, one at the cabinet over the real listener (an edit and its text
+  operations share a room, a late peer takes both lines, the replicas converge), seven unit cases
+  for the bridge. Fourteen cabinet cases total.
+- **Drift merged.** The queue named `6098dbd25` (+4); by this pass `origin/main` was `d63e7af4c`, so
+  the range from the merge base `6b25228a1` is 10 commits, merged as `50a3c4b2c`. Content, not
+  collab: keyboard categories checked against the command registry, unknown mail-merge rules
+  rejected before editing, a parked window's body caret restored, the comment kept past the
+  paragraph limit, the desktop File-exit action. No `.github/workflows/*`, no collab crate, and
+  `Cargo.lock` does not move.
+- **Checks** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `50a3c4b2c`: 7511 run, 7511 passed, 8 skipped
+  (15 more than §5.116: 10 bridge/window/cabinet cases, 5 from the range); fmt, clippy, i18n-report,
+  language, doctest, assets, layers and the wasm list green. `.github` untouched; pin `83724dbd`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; this slice is truth-only.
+
+**Next.** (1) Carry the cabinet's commit callback and the document lease over the wire. (2) Make the
+text line the only author of typed characters and carry a structural change's text onto it.
+(3) Keep the three PRs mergeable; re-pin `craft-live` only when `#8139`/`#8201` moves the head.

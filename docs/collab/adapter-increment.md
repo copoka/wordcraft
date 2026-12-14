@@ -890,7 +890,8 @@ the line has real operations from the app and not only from the tests.
   unit cases cover the bridge: seed identity, a mid-text insert at its anchor, a delete, a fragment,
   a stale pre-reading refused, an out-of-order merge, and a remote delete of a seeded character.
 
-Gate: `cargo xtask ci` 9/9 on host `agents` (GATE_TEST_SUMMARY); `.github` untouched; the
+Gate: `cargo xtask ci` 9/9 on host `agents` (7511 run, 7511 passed, 8 skipped, on the merge head
+`50a3c4b2c`); `.github` untouched; the
 `craft-live` pin stays `83724dbd`.
 
 **Next.** (1) Carry the cabinet's commit callback and the document lease over the wire: the listener

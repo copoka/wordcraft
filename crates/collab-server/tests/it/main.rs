@@ -210,6 +210,17 @@ fn two_peers_see_one_ordered_entry_and_a_viewer_is_refused() {
 }
 
 #[test]
+fn a_resume_point_ahead_of_the_room_is_sequence_ahead() {
+    let (state, addr, handle) = start(temp_dir());
+    let ahead = match Ws::join(addr, &token("doc-a", Role::Edit, now_secs() + 600), "alice", Resume::After { sequence: 5 }) {
+        Ok(_) => panic!("a point ahead of the room was served"),
+        Err(refused) => *refused,
+    };
+    assert!(matches!(ahead, ServerMsg::Refused { ref code, .. } if code == "sequence_ahead"), "the room answered {ahead:?}");
+    stop(&state, addr, handle);
+}
+
+#[test]
 fn a_scope_lock_refuses_the_second_writer_until_it_is_released() {
     let (state, addr, handle) = start(temp_dir());
     let (mut alice, _joined) = Ws::join(addr, &token("doc-a", Role::Edit, now_secs() + 600), "alice", Resume::New).expect("alice");
@@ -222,6 +233,12 @@ fn a_scope_lock_refuses_the_second_writer_until_it_is_released() {
     assert_eq!(code, "locked");
 
     alice.send(&ClientMsg::Release { scope: "wordcraft:edit".to_owned() });
+    // The release and bob's request travel on two connections, so bob's acquire could reach the
+    // room first. Alice's own submit, sent on the same connection right after the release, is
+    // refused `locked` only once the release has landed: reading that refusal orders the two.
+    alice.send(&ClientMsg::Submit { body: WireBody::from_body(&command("wordcraft:edit", b"alice")) });
+    let after_release = alice.recv_until(|message| matches!(message, ServerMsg::Refused { .. }));
+    assert!(matches!(after_release, ServerMsg::Refused { ref code, .. } if code == "locked"), "the room answered {after_release:?}");
     bob.send(&ClientMsg::Acquire { scope: "wordcraft:edit".to_owned(), ttl_ms: 60_000 });
     bob.send(&ClientMsg::Submit { body: WireBody::from_body(&command("wordcraft:edit", b"bob")) });
     let entry = bob.recv_until(is_entry);

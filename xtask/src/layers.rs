@@ -48,6 +48,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("mcp", Class::Layer(5)),
     ("zotero", Class::Layer(5)),
     ("collab-adapter", Class::Layer(5)),
+    ("collab-wire", Class::Layer(4)),
+    ("collab-client", Class::Layer(5)),
     ("ui-egui", Class::Layer(6)),
     ("testkit", Class::Testkit),
     // apps and tooling

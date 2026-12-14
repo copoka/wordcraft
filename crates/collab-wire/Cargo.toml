@@ -1,0 +1,21 @@
+[package]
+name = "wordcraft-collab-wire"
+description = "The WordCraft room's envelope: the JSON frames a client and a room speak, RFC 6455 framing helpers and the HS256 ticket"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+craft-live = { workspace = true }
+base64 = { workspace = true }
+hmac = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

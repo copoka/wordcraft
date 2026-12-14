@@ -15,12 +15,16 @@ path = "src/main.rs"
 [dependencies]
 craft-live = { workspace = true }
 craft-live-relay = { workspace = true }
+wordcraft-collab-wire = { workspace = true }
 base64 = { workspace = true }
 hmac = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+wordcraft-collab-client = { workspace = true }
 
 [lints]
 workspace = true

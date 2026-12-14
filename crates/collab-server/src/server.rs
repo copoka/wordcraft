@@ -234,6 +234,18 @@ fn authenticate(stream: &mut TcpStream, reader: &mut impl Read, state: &Arc<AppS
             refuse(stream, "room_full", "the room holds as many peers as it may", state)?;
             return Ok(None);
         }
+        // A resume point this room cannot serve is not an authentication failure: the client starts
+        // from the document and joins fresh.
+        Err(error @ RoomError::Sequence { .. }) => {
+            state.counters.refused.fetch_add(1, Ordering::Relaxed);
+            refuse(stream, "sequence_ahead", &error.to_string(), state)?;
+            return Ok(None);
+        }
+        Err(error @ RoomError::Storage(_)) => {
+            state.counters.refused.fetch_add(1, Ordering::Relaxed);
+            refuse(stream, "storage", &error.to_string(), state)?;
+            return Ok(None);
+        }
         Err(error) => {
             refuse(stream, "refused", &error.to_string(), state)?;
             return Ok(None);

@@ -12,12 +12,16 @@
 //! bytes, so the adapter's edits and the shared `Texts` journal keep their own encodings. A commit,
 //! a lease and the cabinet callback stay on the seam (`wordcraft-collab-adapter`) and are not part
 //! of this slice.
+//!
+//! The envelope and the ticket are not defined here: they are `wordcraft-collab-wire`, the same
+//! definition the cabinet's client speaks, re-exported below so a listener and its tests keep one
+//! path.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
-pub mod auth;
-pub mod frame;
+pub use wordcraft_collab_wire::{auth, frame};
+
 pub mod health;
 pub mod server;
 pub mod store;
@@ -29,7 +33,7 @@ use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use craft_live::{Body, DocumentId, JoinRequest, Joined, PeerPresence, Scope, Sequence, SessionError, SessionId};
+use craft_live::{Body, DocumentId, Join, JoinRequest, Joined, PeerPresence, Scope, Sequence, SessionError, SessionId};
 use craft_live::{Presence as _, Session as _};
 use craft_live_relay::{Relay, RelayError};
 
@@ -88,6 +92,9 @@ pub enum RoomError {
     Storage(String),
     /// The room's peer limit is reached.
     TooManyPeers,
+    /// A rejoining client asked for a sequence this room's journal cannot serve: the replica
+    /// starts from the document instead.
+    Sequence { ahead: u64, held: u64 },
 }
 
 impl std::fmt::Display for RoomError {
@@ -96,6 +103,9 @@ impl std::fmt::Display for RoomError {
             RoomError::TooManyRooms => f.write_str("the listener serves as many rooms as it may"),
             RoomError::Storage(error) => write!(f, "the room journal cannot be opened: {error}"),
             RoomError::TooManyPeers => f.write_str("the room holds as many peers as it may"),
+            RoomError::Sequence { ahead, held } => {
+                write!(f, "the client asked to resume after {ahead} and the room's sequence is {held}")
+            }
         }
     }
 }
@@ -164,7 +174,14 @@ impl Room {
         if self.peers() >= self.max_peers {
             return Err(RoomError::TooManyPeers);
         }
-        let joined = self.relay.join(&self.document, request).map_err(|error| RoomError::Storage(error.to_string()))?;
+        let joined = self.relay.join(&self.document, request).map_err(|error| {
+            if matches!(error, SessionError::SequenceAhead)
+                && let Join::After(Sequence(ahead)) = &request.resume
+            {
+                return RoomError::Sequence { ahead: *ahead, held: self.relay.sequence().0 };
+            }
+            RoomError::Storage(error.to_string())
+        })?;
         let presence = self.relay.snapshot(&self.document).unwrap_or_default();
         self.next_connection.fetch_add(1, Ordering::Relaxed);
         self.lock_peers().push(PeerSlot { session: joined.session.clone(), tx });

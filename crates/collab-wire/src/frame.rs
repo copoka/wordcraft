@@ -1,6 +1,6 @@
-//! The transport's two halves: the server side of RFC 6455 and the JSON frames a client and the
-//! room speak. A frame carries an opaque [`Body`] as base64; neither the envelope nor this crate
-//! parses a command or a text operation.
+//! The JSON frames a client and the room speak, and the RFC 6455 helpers both sides write them
+//! with. A frame carries an opaque [`Body`] as base64; neither the envelope nor this crate parses a
+//! command or a text operation.
 
 use std::fmt;
 use std::io::{self, Read, Write};

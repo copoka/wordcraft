@@ -843,3 +843,34 @@ the join frame, resume by sequence) in its own change. (2) Keep `#10743`/`#7747`
 mergeable; new `origin/main` drift keeps the cycle: merge → host gate → push to the fork. (3)
 Re-pin `craft-live` only if a `#8139`/`#8201` merge moves the head
 (`all-repin-craft-libs-merge-20261212`, by 2026-12-19).
+
+### 5.111 The cabinet's link dials the room: ticket, join snapshot, resume by sequence (2026-12-14, 03:3xZ)
+
+- **What moved.** The sixteenth increment, `crates/collab-client`: a native transport to the listener
+  §5.110 put in place. `Endpoint` holds the address, the document and the cabinet's `Ticket`; `join`
+  sends `Resume::New` and takes the room's whole journal as the join tail, `resume_from(display,
+  sequence)` sends `Resume::After` and takes only what the replica missed. `Ticket { token, exp }`
+  never prints its token, an endpoint whose `exp` has passed answers `Expired` without dialing, and
+  `Endpoint::refresh` swaps the cabinet's next ticket in.
+- **The envelope left the listener.** `frame.rs` and `auth.rs` moved from `collab-server` into a new
+  `crates/collab-wire` (L4) that the listener re-exports: one frame definition for both halves.
+  `collab-client` is L5; `xtask layers` passes on 23 crates.
+- **Order and resume.** `src/link.rs` dials `/ws` with masked client frames and reads the room's
+  unmasked answers inside a poll window. A join tail is checked for contiguity and for ending at the
+  room's sequence before an entry is applied (`Journal::settled`); an entry ahead of the replica is
+  `ClientError::Gap`. `submit` takes the room's own `Entry` as the acknowledgement (guarantee 2).
+- **The listener names what it cannot serve.** `RoomError::Sequence { ahead, held }` and refuse code
+  `sequence_ahead` replace the catch-all a join ahead of the counter used to get, so the client's
+  fallback to the document is a decision; a cross-connection race in the scope-lock case (fixed with
+  alice's post-release submit) had made the gate red once.
+- **Checks** (host `agents`, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`, `-j 4`). Full
+  `cargo xtask ci` 9/9: 7442 tests, 7441 passed, 7 skipped. Four cabinet cases
+  (`crates/collab-server/tests/cabinet/`, real socket and upgrade): the late join's snapshot and
+  presence, a break replayed after a ticket refresh, an expired ticket and a point ahead of the
+  room, a viewer's `ReadOnly` submit; three journal cases cover tails, duplicates and gaps.
+- **PRs and artifact.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; `.github` untouched, the pin stays `83724dbd`. The artifact is
+  `docs/collab/adapter-increment.md` (increment 16).
+**Next.** (1) The transport under the adapter seam: `impl seam::Session` needs the `Edit`↔`Body`
+encoding. (2) Presence publishing from the link, and TLS in front of the listener. (3) Keep
+`#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live` only when `#8139`/`#8201` merge.

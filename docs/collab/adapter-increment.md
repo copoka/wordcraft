@@ -684,3 +684,52 @@ Gate: `cargo xtask ci` 9/9 on host `agents` (7421 passed, 8 skipped); `.github` 
 **Next.** (1) Point the cabinet's client transport at the listener (ticket in the join frame,
 resume by sequence) in its own increment. (2) Keep `#10743`/`#7747`/`#10081` mergeable. (3)
 Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head.
+
+## The sixteenth increment: the cabinet's link to the room (2026-12-14)
+
+§5.110 put the listener on truth; the cabinet had no way to dial it. This increment adds the other
+half as `crates/collab-client`, and takes the envelope out of the listener into
+`crates/collab-wire` so the two halves cannot drift.
+
+- **The envelope is one definition.** `frame.rs` and `auth.rs` moved from `collab-server` to
+  `collab-wire` (L4): the JSON a client sends and a room answers, the RFC 6455 helpers the listener
+  writes them with, and the HS256 ticket. `collab-server` re-exports both, so its tests and the
+  listener keep one path; `collab-client` speaks exactly the same types. Neither crate copies a
+  frame.
+- **The link.** `src/link.rs`: a native dial of the listener's `/ws`, a masked client frame out (the
+  upgrade key and the mask are `getrandom`), the room's unmasked frames in with a poll window, and
+  a close frame that is also masked — the prefab `frame::write_frame` writes server frames and was
+  wrong here, which the listener answered `invalid data`.
+- **The ticket.** `src/endpoint.rs`: `Ticket { token, exp }` — the token is read once into the join
+  frame and is absent from `Debug`; an endpoint whose `exp` has passed answers `Expired` without
+  dialing, and `Endpoint::refresh` swaps the cabinet's next ticket in before a reconnect.
+- **The join and the resume.** `Endpoint::join` sends `Resume::New` and takes the room's whole
+  journal as the join tail; `Endpoint::resume_from(display, sequence)` sends `Resume::After` and
+  takes only what the replica missed. A join tail is checked for contiguity and for ending at the
+  room's sequence before any entry is applied (`Journal::settled`); a resume point the room cannot
+  serve is `ClientError::Resync`, and the peer joins from the document.
+- **The listener names that case.** `RoomError::Sequence { ahead, held }` and the refuse code
+  `sequence_ahead` replace the catch-all `refused`/`storage` a join ahead of the room's counter used
+  to get, so the client's fallback is a decision, not a guess. The server suite carries it.
+- **Entries and the answer.** `Client::submit` sends an opaque `Body` and takes the room's own
+  `Entry` as the acknowledgement (RFC-0020 guarantee 2), matching by the bytes it sent; a refusal
+  arrives on the same socket. `receive(since)` and `drain(quiet)` read what the socket already
+  holds; an entry ahead of the replica's sequence is `ClientError::Gap` and nothing is applied out
+  of order.
+- **The cases** (`crates/collab-server/tests/cabinet/main.rs`, four, each over a real socket and a
+  real upgrade, with tickets signed by the listener's own signer): a late join reads the room's
+  snapshot and presence reaches the first peer; a break replays only the missed tail after the
+  ticket is refreshed; an expired ticket is refused before the socket and a point ahead of the room
+  asks for the document; a viewer reads and its submit is `ReadOnly` while the room's sequence
+  stays put.
+- **A flake the gate found.** The scope-lock case let one connection's release and another's
+  acquire race; alice's own post-release submit now proves the release landed. Three runs of the
+  crate are green.
+
+Gate: `cargo xtask ci` 9/9 on host `agents` (7442 run, 7441 passed, 7 skipped); `.github`
+untouched; the `craft-live` pin stays `83724dbd`.
+
+**Next.** (1) The transport under the adapter seam: an `impl seam::Session` needs the `Edit`↔`Body`
+encoding, which is its own increment. (2) Presence publishing from the cabinet link, and TLS in
+front of the listener. (3) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live` only when
+a `#8139`/`#8201` merge moves the head.

@@ -18,6 +18,8 @@
 //! room; the carets are resolved to screen shapes by [`caret_shapes`] from a layout, so a test
 //! checks where a peer's caret lands and that the local one is left to the local caret painter.
 
+use std::collections::BTreeSet;
+
 use craft::behavior::kurbo::Point;
 use craft::pages::ui::PlacedPage;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
@@ -25,6 +27,8 @@ use serde_json::{Value, json};
 use wordcraft_collab_adapter::edit::{Edit, apply};
 use wordcraft_collab_adapter::seam::{CommitRefusal, Committed, Cursor, Lease, Peer, Presence, Refusal, Role, Session as Transport};
 use wordcraft_collab_adapter::session::DocSession;
+use wordcraft_collab_adapter::text_bridge::TextBridge;
+use wordcraft_collab_adapter::{BlockId, DocumentId, IdMap};
 use wordcraft_doc::{Document, Path, Pos};
 use wordcraft_layout::DocLayout;
 
@@ -103,6 +107,9 @@ struct Step {
 pub struct Collab {
     document: u64,
     session: DocSession,
+    /// This window's end of the lock-free text line: the paragraph characters as `TextOp`s, seeded
+    /// from the document the window joined on and advanced by every local text edit.
+    texts: TextBridge,
     status: Status,
     last_error: Option<String>,
     last_commit: Option<Committed>,
@@ -122,10 +129,16 @@ impl Collab {
     /// The replica is seeded from the document the window holds, so the ids the app resolves for
     /// a peer's presence are the ids the session's edits use.
     pub fn attach(doc: Document, document_id: u64, peer: &str, role: Role, transport: Box<dyn Transport>) -> Result<Collab, Refusal> {
+        // Seed the text line from the document the window joins on, before the session replays the
+        // room's journal onto it. The base characters are numbered identically on every replica;
+        // authored characters are minted on this replica's slice after the join.
+        let base = doc.clone();
         let session = DocSession::attach(peer, role, doc, transport)?;
+        let texts = TextBridge::seed(DocumentId::new(format!("wordcraft:{document_id}")), session.ids.replica(), &base);
         Ok(Collab {
             document: document_id,
             session,
+            texts,
             status: Status::Synchronized,
             last_error: None,
             last_commit: None,
@@ -143,6 +156,27 @@ impl Collab {
     /// The replica below the panel.
     pub fn session(&self) -> &DocSession {
         &self.session
+    }
+
+    /// This window's end of the lock-free text line.
+    pub fn texts(&self) -> &TextBridge {
+        &self.texts
+    }
+
+    /// The text this window's text replica reads for `block`, when it holds it.
+    pub fn text_of(&self, block: BlockId) -> Option<String> {
+        self.texts.text(block)
+    }
+
+    /// Take the room's text line into the replica. The structured line still carries the document;
+    /// this keeps the text replica current so a later edit maps its offsets against the right text.
+    fn sync_texts(&mut self) -> Result<(), Refusal> {
+        for delivery in self.session.sync_crdt()? {
+            if let Ok(update) = wordcraft_collab_adapter::decode_text_update(&delivery.update) {
+                self.texts.merge(&update);
+            }
+        }
+        Ok(())
     }
 
     /// What the panel shows.
@@ -318,13 +352,20 @@ pub fn sync(app: &mut WordApp) -> usize {
         return 0;
     }
     match collab.session.sync() {
-        Ok(0) => 0,
+        Ok(0) => {
+            // The structured line may be quiet while the text line has entries: take them so the
+            // next keystroke maps its offset against the room's text.
+            let _ = collab.sync_texts();
+            0
+        }
         Ok(changed) => {
             // A command's own delivery is applied inside `submit`; anything this poll applies
             // arrived from a peer, which ends this peer's typing run the way another person's
             // keystroke does in Word.
             collab.close_typing();
-            collab.status = Status::Synchronized;
+            if collab.sync_texts().is_ok() {
+                collab.status = Status::Synchronized;
+            }
             app.session.doc = collab.session.doc.clone();
             app.session.touch();
             changed
@@ -341,6 +382,9 @@ pub fn sync(app: &mut WordApp) -> usize {
 pub fn reconnect(app: &mut WordApp, transport: Box<dyn Transport>) -> Result<(), String> {
     let Some(collab) = app.collab.as_mut() else { return Err("no live session".into()) };
     collab.session.reconnect(transport).map_err(|refusal| refusal.to_string())?;
+    // The rejoin's text replay is the whole journal; merging it is idempotent and keeps the text
+    // replica current while the structured line replays only what this window missed.
+    let _ = collab.sync_texts();
     // The rejoin may have replayed a peer's edits: a keystroke after it starts a fresh step.
     collab.close_typing();
     collab.status = Status::Synchronized;
@@ -394,6 +438,7 @@ pub fn bridge_command(app: &mut WordApp, before: &Document, id: &str, continues_
     // Each edit's inverse is this peer's undo step: record what landed even when a later edit of
     // the same command is refused, so the room never holds an edit the window cannot take back.
     let mut inverses = Vec::new();
+    let mut seen_texts: BTreeSet<BlockId> = BTreeSet::new();
     for edit in edits {
         let inverse = match inverse_of(&collab.session, &edit) {
             Ok(inverse) => inverse,
@@ -403,10 +448,31 @@ pub fn bridge_command(app: &mut WordApp, before: &Document, id: &str, continues_
                 return Err(crate::i18n::fmt(tl!("The live session cannot carry this edit ({reason}); nothing was changed"), &[("reason", &error)]));
             }
         };
+        // The paragraph's reading before this command, so the text line can map its offsets; only a
+        // text-bearing edit contributes to the lock-free line. The first edit of the command to
+        // touch a block is verified against it; a later one of the same command (the diff's delete
+        // then insert) maps against the bridge's advanced reading.
+        let text_pre = text_reading(before, &collab.session.ids, &edit);
+        let text_edit = clone_text_edit(&edit);
+        let first = match text_edit.as_ref().and_then(text_edit_block) {
+            Some(block) => seen_texts.insert(block),
+            None => true,
+        };
         if let Err(refusal) = collab.session.submit(edit) {
             collab.record_own(inverses, typing, join, now_ms);
             app.session.doc = collab.session.doc.clone();
             return Err(crate::i18n::fmt(tl!("The live session refused this edit ({reason})"), &[("reason", &refusal.to_string())]));
+        }
+        // Publish the characters the command typed on the room's lock-free text line. A refusal
+        // here does not lose the edit the document line already sequenced; the text line simply
+        // falls behind, and the next keystroke's pre-reading guard keeps it from moving a
+        // character to the wrong place.
+        if let Some(edit) = text_edit {
+            for update in collab.texts.observe(&edit, text_pre.as_deref(), first) {
+                if collab.session.submit_crdt(wordcraft_collab_adapter::encode_text_update(&update)).is_err() {
+                    break;
+                }
+            }
         }
         inverses.push(inverse);
     }
@@ -437,6 +503,35 @@ fn inverse_of(session: &DocSession, edit: &Edit) -> Result<Edit, String> {
     let mut doc = session.doc.clone();
     let mut ids = session.ids.clone();
     apply(&mut doc, &mut ids, edit).map(|effect| effect.inverse).map_err(|error| error.to_string())
+}
+
+/// The paragraph reading a text edit changes, before the command ran, so the text line can map its
+/// byte offsets. `None` for an edit that names no paragraph or a paragraph the map cannot address.
+fn text_reading(before: &Document, ids: &IdMap, edit: &Edit) -> Option<String> {
+    let block = match edit {
+        Edit::InsertText { block, .. } | Edit::DeleteRange { block, .. } | Edit::InsertFragment { block, .. } => *block,
+        _ => return None,
+    };
+    let story = ids.story(block)?;
+    let path = ids.path(block)?;
+    before.para(story, &Path(path.to_vec())).map(|para| para.text.clone())
+}
+
+/// The text-bearing edits the bridge follows. A structural edit is left to the document line.
+fn clone_text_edit(edit: &Edit) -> Option<Edit> {
+    match edit {
+        Edit::InsertText { .. } | Edit::DeleteRange { .. } | Edit::InsertFragment { .. } | Edit::InsertParagraph { .. } => Some(edit.clone()),
+        _ => None,
+    }
+}
+
+/// The paragraph a text-bearing edit changes, so the bridge verifies each block once per command.
+fn text_edit_block(edit: &Edit) -> Option<BlockId> {
+    match edit {
+        Edit::InsertText { block, .. } | Edit::DeleteRange { block, .. } | Edit::InsertFragment { block, .. } => Some(*block),
+        Edit::InsertParagraph { id, .. } => Some(*id),
+        _ => None,
+    }
 }
 
 /// Commands that belong to this window or the cabinet, never to a room.
@@ -1210,5 +1305,52 @@ mod tests {
         assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "AlAlice's paragraph", "only the new keystroke went back");
         alice.run("edit.undo", serde_json::json!({})).expect("the run before the move is its own step");
         assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "Alice's paragraph", "then the run goes back");
+    }
+
+    /// A window's typing reaches the room's lock-free text line, not only its structured one: the
+    /// text replica is seeded from the document and advances with every local character, so two
+    /// windows read the same characters on the text line as on the page.
+    #[test]
+    fn a_windows_typing_crosses_the_text_line_and_both_replicas_converge() {
+        let doc = Document::from_text("Hello\nworld");
+        let relay = MockRelay::new(doc.clone());
+        let mut alice = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        let mut bob = WordApp::new(Session::new(doc.clone()), crate::Services::default());
+        attach(&mut alice, "alice", Role::Editor, Box::new(relay.connect("alice"))).expect("alice joins");
+        attach(&mut bob, "bob", Role::Editor, Box::new(relay.connect("bob"))).expect("bob joins");
+
+        let block = alice.collab.as_ref().and_then(|collab| collab.session().ids.id_at(0)).expect("the first paragraph");
+        assert_eq!(alice.collab.as_ref().and_then(|collab| collab.text_of(block)).as_deref(), Some("Hello"), "the base text is seeded");
+        assert_eq!(bob.collab.as_ref().and_then(|collab| collab.text_of(block)).as_deref(), Some("Hello"), "both windows seed the same text");
+
+        alice.run("text.insert", serde_json::json!({"text": "Hi "})).expect("alice types at the start");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "Hi Hello\nworld", "the document line carried the edit");
+        assert_eq!(
+            alice.collab.as_ref().and_then(|collab| collab.text_of(block)).as_deref(),
+            Some("Hi Hello"),
+            "the text line carried the characters"
+        );
+
+        assert!(sync(&mut bob) > 0, "bob's frame takes the delivery");
+        assert_eq!(bob.session.doc.plain_text(StoryRef::Body), "Hi Hello\nworld");
+        assert_eq!(
+            bob.collab.as_ref().and_then(|collab| collab.text_of(block)).as_deref(),
+            Some("Hi Hello"),
+            "bob's text replica read the same characters"
+        );
+
+        let len = bob.session.doc.para(StoryRef::Body, &Path(vec![0])).map_or(0, |para| para.len());
+        bob.session.sel = Selection::caret(Pos::body(0, len));
+        bob.run("text.insert", serde_json::json!({"text": "!"})).expect("bob types at the end");
+        assert_eq!(bob.session.doc.plain_text(StoryRef::Body), "Hi Hello!\nworld");
+
+        assert!(sync(&mut alice) > 0, "alice takes bob's delivery");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "Hi Hello!\nworld");
+        assert_eq!(
+            alice.collab.as_ref().and_then(|collab| collab.text_of(block)),
+            bob.collab.as_ref().and_then(|collab| collab.text_of(block)),
+            "the two text replicas read the same text"
+        );
+        assert_eq!(alice.collab.as_ref().and_then(|collab| collab.text_of(block)).as_deref(), Some("Hi Hello!"));
     }
 }

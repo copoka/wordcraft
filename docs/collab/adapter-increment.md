@@ -861,3 +861,41 @@ operations from the app, not only from tests. (2) Carry the cabinet's commit cal
 document lease over the wire: the listener holds neither, so a room refuses `commit` as
 `Unavailable` and reports no lease. (3) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin
 `craft-live` only when a `#8139`/`#8201` merge moves the head.
+
+## The twentieth increment: the window's text operations on the room's text line (2026-12-14)
+
+The room already carried the shared `Texts` line; this increment is the window's authoring half, so
+the line has real operations from the app and not only from the tests.
+
+- **The bridge.** `crates/collab-adapter/src/text_bridge.rs` seeds a `TextStore` from the document
+  the window joins on — one text per paragraph, keyed by its stable block id (`block:<id>`) — and
+  turns a local `Edit::InsertText`, `Edit::DeleteRange` or `Edit::InsertFragment` (and a new
+  paragraph's text) into the `TextOp`s the room sequences. A byte offset is mapped against the
+  command's pre-reading; when the bridge's own reading differs (a structural change it did not
+  follow), the edit contributes nothing rather than moving a character to the wrong place. The
+  document line stays authoritative.
+- **Why the seed replica is the highest.** The reference engine orders siblings by `ElementId`
+  (replica, then counter). A character authored on a real peer must sort after its anchor but before
+  the seeded character that follows it, or an insert in the middle of the base text would land after
+  the whole seeded run. The base is seeded on `ReplicaId(u64::MAX)`; authored ids use `replica + 1`,
+  so a seed character and an authored character never share an id.
+- **The window.** `ui-egui::collab::Collab` owns a `TextBridge`, seeds it at `attach`, publishes the
+  characters of every successful structured edit on the text line, and merges the room's text replay
+  on `sync` and `reconnect`. A text-line refusal never loses a document edit: the structured line is
+  authoritative, and the next keystroke's pre-reading guard keeps the text line from corrupting.
+- **The cases.** Two at the window (`collab::tests`): both windows seed the same base text, one
+  window's typing reaches the other's text replica, and both read the same characters as the page;
+  one at the cabinet (`tests/cabinet/seam.rs`) over the real listener: an edit and its text
+  operations share the room, a late peer takes both lines, and the two text replicas converge. Seven
+  unit cases cover the bridge: seed identity, a mid-text insert at its anchor, a delete, a fragment,
+  a stale pre-reading refused, an out-of-order merge, and a remote delete of a seeded character.
+
+Gate: `cargo xtask ci` 9/9 on host `agents` (GATE_TEST_SUMMARY); `.github` untouched; the
+`craft-live` pin stays `83724dbd`.
+
+**Next.** (1) Carry the cabinet's commit callback and the document lease over the wire: the listener
+holds neither, so a room refuses `commit` as `Unavailable` and reports no lease. (2) Make the text
+line the only author of typed characters once every replica seeds and follows it, and carry a
+structural change's text (a restored block, a comment marker) onto the line. (3) Keep
+`#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live` only when a `#8139`/`#8201` merge moves the
+head.

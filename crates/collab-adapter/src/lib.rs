@@ -70,6 +70,7 @@ pub mod ids;
 pub mod relay;
 pub mod seam;
 pub mod session;
+pub mod text_bridge;
 pub mod texts;
 
 pub use contract::{ADAPTER_SCOPE, ContractSession, adapter_role, live_role};
@@ -82,6 +83,7 @@ pub use seam::{
     RefusalCode, Role, Session,
 };
 pub use session::DocSession;
+pub use text_bridge::TextBridge;
 pub use texts::{TEXT_UPDATE_KIND, TextStore, TextUpdate, TextUpdateError, decode_text_update, encode_text_update};
 
 // The shared-layer text types cross the adapter's public surface, so name them here too: a caller

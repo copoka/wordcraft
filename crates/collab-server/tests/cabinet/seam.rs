@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use craft_live::{DocumentId, ElementId, ReplicaId, Role as LiveRole, TextId, TextOp, Texts};
 use wordcraft_collab_adapter::seam::{Cursor, RefusalCode, Role, Session};
-use wordcraft_collab_adapter::{DocSession, Edit, TextStore, TextUpdate, encode_text_update};
+use wordcraft_collab_adapter::{DocSession, Edit, TextBridge, TextStore, TextUpdate, decode_text_update, encode_text_update};
 use wordcraft_collab_cabinet::CabinetSession;
 use wordcraft_collab_client::Endpoint;
 use wordcraft_doc::props::CharProps;
@@ -186,6 +186,55 @@ fn the_room_carries_the_text_line_beside_the_document_line() {
     }
     assert_eq!(alice_texts.read(&text).as_deref(), Some("ab"));
     assert_eq!(alice.crdt_version(), 2);
+    stop(&state, addr, handle);
+}
+
+#[test]
+fn a_windows_text_operations_cross_the_cabinet_text_line() {
+    let (state, addr, handle) = start(temp_dir());
+    let base = document("hello");
+    let mut alice = attach(addr, "alice", LiveRole::Edit, Role::Editor, &base);
+    let mut bob = attach(addr, "bob", LiveRole::Edit, Role::Editor, &base);
+    let block = alice.ids.id_at(0).expect("the paragraph");
+    let document = DocumentId::new(DOC);
+    let mut alice_texts = TextBridge::seed(document.clone(), alice.ids.replica(), &base);
+    let mut bob_texts = TextBridge::seed(document, bob.ids.replica(), &base);
+    assert_eq!(alice_texts.text(block).as_deref(), Some("hello"), "the base text is seeded on the text line");
+    assert_eq!(bob_texts.text(block), alice_texts.text(block), "two replicas seed the same base");
+
+    // The window types: the document edit lands on the structured line, and the authoring bridge
+    // publishes the characters on the room's lock-free text line.
+    let edit = Edit::InsertText { block, at: 5, text: " world".into() };
+    alice.submit(edit.clone()).expect("alice's edit lands");
+    for update in alice_texts.observe(&edit, Some("hello"), true) {
+        alice.submit_crdt(encode_text_update(&update)).expect("the character reaches the text line");
+    }
+    assert_eq!(alice.text(), "hello world");
+    assert_eq!(alice_texts.text(block).as_deref(), Some("hello world"));
+
+    // Bob takes both lines: the document and the text replica read the same characters.
+    sync_until(&mut bob, "hello world");
+    for delivery in bob.sync_crdt().expect("bob takes the text replay") {
+        let update = decode_text_update(&delivery.update).expect("the entry is a text operation");
+        bob_texts.merge(&update);
+    }
+    assert_eq!(bob_texts.text(block).as_deref(), Some("hello world"));
+    assert_eq!(alice_texts.text(block), bob_texts.text(block), "the two text replicas converged");
+
+    // Bob types back through the same bridge; the author of the first run takes his characters.
+    let reply = Edit::InsertText { block, at: 11, text: "!".into() };
+    bob.submit(reply.clone()).expect("bob types");
+    for update in bob_texts.observe(&reply, Some("hello world"), true) {
+        bob.submit_crdt(encode_text_update(&update)).expect("the character reaches the text line");
+    }
+    sync_until(&mut alice, "hello world!");
+    for delivery in alice.sync_crdt().expect("alice takes bob's text entries") {
+        let update = decode_text_update(&delivery.update).expect("the entry decodes");
+        alice_texts.merge(&update);
+    }
+    assert_eq!(alice.text(), bob.text(), "the document converged");
+    assert_eq!(alice_texts.text(block).as_deref(), Some("hello world!"));
+    assert_eq!(alice_texts.text(block), bob_texts.text(block), "the text replicas converged");
     stop(&state, addr, handle);
 }
 

@@ -823,11 +823,9 @@ run or a paste still starts its own undo step; group it only if Word parity asks
   `/healthz`/`/metrics`, and bounds on rooms, peers, frame, head and ticket size.
 - **The journal.** `src/store.rs`: length + envelope + the first eight bytes of SHA-256.
   `Relay::with_journal` replays the same tail after a restart; a torn tail is truncated at open, a
-  whole record with a wrong checksum is refused. `src/auth.rs` requires the application
-  (`wordcraft`) or the live audience, the document, a known role and `exp`; a ticket never reaches
-  a log or an error.
-- **What stays out.** The cabinet commit and lease stay on the seam, model/docx snapshots and TLS
-  termination on the journal line; ES256 remains there too (this slice is HS256).
+  whole record with a wrong checksum is refused. `src/auth.rs` requires the app or the live
+  audience, the document, a known role and `exp`; a ticket never reaches a log or an error.
+- **What stays out.** Cabinet commit/lease, model/docx snapshots and TLS stay on the journal line.
 - **Checks** (host `agents`, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
   `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9: 7421 tests run, 7421 passed, 8 skipped. The six
   new integration cases cover health/metrics, two-peer convergence with a viewer refusal, a held
@@ -836,6 +834,8 @@ run or a paste still starts its own undo step; group it only if Word parity asks
   `[workspace.dependencies]`; `Cargo.lock` gains `craft-live-relay` only. `.github` untouched.
 - **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`) and `#10081` (`942887369`) stay
   open/mergeable, heads untouched; this slice is truth-only and moves no PR head.
+- **Drift.** `origin/main` `d7e82dd03` (20 commits, the Backstage Recent series) merged as
+  `a5592a364`; gate 9/9, 7433 passed, 8 skipped (`wordcraft-gate-main-d7e82dd03.log`).
 - **Artifact.** `docs/collab/adapter-increment.md` (increment 15) and this record.
 
 **Next.** (1) An increment that points the cabinet's client transport at the listener (ticket in

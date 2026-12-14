@@ -782,3 +782,43 @@ untouched; the `craft-live` pin stays `83724dbd`.
 `Texts` line; the adapter then stops refusing a CRDT entry. (2) Presence publishing from the
 window's link and TLS in front of the listener. (3) Keep `#10743`/`#7747`/`#10081` mergeable;
 re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head.
+
+## The eighteenth increment: one room stream, two journals (2026-12-14)
+
+The room carries the shared `Texts` line now. The listener numbers a command and a `crdt.*` body in
+one sequence; the seam keeps an edit journal and a text journal with their own counters. This
+increment derives both from the room's stream inside `crates/collab-cabinet`, so the adapter stops
+refusing a room that holds a text update.
+
+- **The split.** `CabinetSession` keeps `edit_wire` (edit version → room sequence) and
+  `crdt_journal`/`crdt_wire` for the text line. A command is edit version *n*, a `crdt.*` body is
+  text version *m*, each counted in the order the room sequenced it. Neither journal has a gap
+  where the other body took its sequence, so `DocSession::apply` sees the contiguous edit journal
+  it requires and the shared layer sees a text journal of its own.
+- **The submission's version.** `submit` finds its own room sequence in the link's journal after
+  the answer and reports the edit count at that point as `Accepted::version`; `submit_crdt` does
+  the same on the text line. An entry a peer landed between the drain and the submission is
+  numbered by its position, not guessed from the room's number.
+- **The resume.** A resume by an adapter version joins from the room's whole journal, splits it,
+  and hands over only the edits after that version: the room cannot be asked for a point in a
+  numbering it does not keep. The join's text replay is the whole text journal, as the in-process
+  relay hands it, because the shared layer merges it idempotently and any order is the same state.
+- **What the wire still does not carry.** Commit, lease and recovery stay out. A `crdt.*` body of
+  another kind is filed on the text line with its payload intact; decoding it is the shared
+  layer's, and that is where a malformed entry is refused.
+- **The cases.** `tests/cabinet/seam.rs` gains two two-client cases over the real listener: a
+  command and a text update share the room's sequence but not a version line, a late join receives
+  both replays and a text update ordered after an edit converges on both peers; presence is
+  latest-wins across two windows and a departed peer leaves the panel. The stale case now joins
+  after the edit and proves the rebuilt submission lands at version 2. The four earlier cases stay
+  green beside them.
+
+Gate: `cargo xtask ci` 9/9 on host `agents` (7451 run, 7451 passed, 8 skipped; a first run under
+host load 30 failed only the layout megabyte-word timing test at 15.3 s against its bound, the
+isolated rerun passed in 2.4 s and the full rerun was green); `.github` untouched; the
+`craft-live` pin stays `83724dbd`.
+
+**Next.** (1) TLS in front of the listener and a ticket refresh exercised from the window's link.
+(2) Wire the window's `Texts` replica to `DocSession` so the cabinet room carries text operations,
+not only the edit line. (3) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live` only when
+a `#8139`/`#8201` merge moves the head.

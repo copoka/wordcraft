@@ -16,10 +16,12 @@
 //!   submission learns the last version of every scope; an edit built before one of them is
 //!   `Stale`, the same rule the in-process relay enforces. A structural edit has no scope and is
 //!   id-addressed, so it takes the room's [`EDIT_SCOPE`] mutex only.
-//! - **The room's sequence is the edit sequence.** A command body is one edit and a `crdt.*` body
-//!   would share the same counter. Until the two journals are split on the wire, this transport
-//!   refuses a room that holds a `crdt.*` entry (`Unsupported`) instead of numbering edits with a
-//!   gap; the shared `Texts` line stays on the in-process relay.
+//! - **The wire's one stream becomes two journals here.** The listener numbers a command and a
+//!   `crdt.*` body in one sequence; the seam has an edit journal and a text journal with their own
+//!   counters. This transport numbers each entry on its own line, in the order the room sequenced
+//!   it, so the room carries the shared `Texts` line beside the document line and neither journal
+//!   has a gap. A resume by an adapter version therefore reads the whole edit line back and skips
+//!   the applied prefix: the room cannot be asked for a point in a numbering it does not keep.
 //!
 //! What stays out: the cabinet commit callback and the document lease (the listener has neither),
 //! recovery handback (the listener does not apply edits) and TLS. A room ticket never reaches a
@@ -33,6 +35,7 @@ use std::collections::BTreeMap;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use craft_live::{Body, Scope};
 use wordcraft_collab_adapter::Edit;
+use wordcraft_collab_adapter::TEXT_UPDATE_KIND;
 use wordcraft_collab_adapter::encoding::{body_scope, decode_edit, encode_edit, wire_scopes};
 use wordcraft_collab_adapter::seam::{
     Accepted, CommitRefusal, CommitRefusalCode, Committed, CrdtDelivery, Delivery, Join, Lease, Peer, Presence, Recovered, Refusal, RefusalCode,
@@ -51,15 +54,23 @@ pub const SCOPE_TTL_MS: u64 = 30_000;
 ///
 /// The handle dials on [`Session::join`] and owns the connection afterwards. A reconnect is a new
 /// handle over a refreshed [`Endpoint`] ticket: [`DocSession::reconnect`](wordcraft_collab_adapter::DocSession::reconnect)
-/// builds it, and the seam's `since` replays only what the replica missed.
+/// builds it, and the seam's `since` skips the edits the replica already applied.
 pub struct CabinetSession {
     endpoint: Endpoint,
     display: String,
     role: Role,
     client: Option<Client>,
-    /// The wire scope → the last sequence that wrote it, learned from the room's journal.
+    /// The wire scope → the last edit version that wrote it, learned from the room's journal.
     scopes: BTreeMap<String, u64>,
-    /// The last wire sequence this handle decoded into [`CabinetSession::scopes`].
+    /// The edit journal, as this handle numbers it: `edit_wire[v - 1]` is the room sequence the
+    /// command that became edit version `v` landed at. The version is a count, not the room's
+    /// number, because a `crdt.*` body takes a room sequence of its own.
+    edit_wire: Vec<u64>,
+    /// The text journal, oldest first; its versions are counts on the same rule.
+    crdt_journal: Vec<CrdtDelivery>,
+    /// The room sequences of the entries in [`CabinetSession::crdt_journal`], index-aligned.
+    crdt_wire: Vec<u64>,
+    /// The last room sequence this handle split into the two journals.
     scanned: u64,
     own_presence: Presence,
 }
@@ -73,6 +84,9 @@ impl CabinetSession {
             role: Role::Viewer,
             client: None,
             scopes: BTreeMap::new(),
+            edit_wire: Vec::new(),
+            crdt_journal: Vec::new(),
+            crdt_wire: Vec::new(),
             scanned: 0,
             own_presence: Presence::default(),
         }
@@ -83,11 +97,21 @@ impl CabinetSession {
         self.role
     }
 
-    /// Decode every entry this handle has not scanned yet into the scope table.
+    /// The edit journal's head: how many commands this handle has split out of the room.
+    fn edit_version(&self) -> u64 {
+        self.edit_wire.len() as u64
+    }
+
+    /// The text journal's head.
+    fn crdt_version(&self) -> u64 {
+        self.crdt_journal.len() as u64
+    }
+
+    /// Split every room entry this handle has not read yet into the journal it belongs to.
     fn scan_new(&mut self) -> Result<(), Refusal> {
         let tail = self.client.as_ref().map(|client| client.tail(self.scanned)).unwrap_or_default();
         for entry in &tail {
-            self.record(entry)?;
+            self.absorb(entry)?;
         }
         if let Some(last) = tail.last() {
             self.scanned = self.scanned.max(last.sequence);
@@ -95,18 +119,32 @@ impl CabinetSession {
         Ok(())
     }
 
-    /// Note the scopes one sequenced edit wrote, so a later submission built before it is stale.
-    fn note(&mut self, version: u64, edit: &Edit) {
-        for name in wire_scopes(edit) {
-            let held = self.scopes.entry(name).or_insert(0);
-            *held = (*held).max(version);
+    /// Split one room entry onto its line: a command becomes an edit delivery, a `crdt.*` body is
+    /// numbered on the text line, and an opaque frame belongs to neither journal.
+    fn absorb(&mut self, entry: &EntryView) -> Result<Option<Delivery>, Refusal> {
+        match &entry.body {
+            WireBody::Command { .. } => {
+                let (_, edit) = decode_command(entry)?;
+                let version = self.edit_version() + 1;
+                self.edit_wire.push(entry.sequence);
+                for name in wire_scopes(&edit) {
+                    let held = self.scopes.entry(name).or_insert(0);
+                    *held = (*held).max(version);
+                }
+                Ok(Some(Delivery { version, author: String::new(), edit }))
+            }
+            WireBody::Crdt { payload, .. } => {
+                let update = STANDARD
+                    .decode(payload.as_bytes())
+                    .map_err(|_| Refusal::new(RefusalCode::BadRequest, format!("entry {} has a payload that is not base64", entry.sequence)))?;
+                self.crdt_journal.push(CrdtDelivery { version: self.crdt_version() + 1, author: String::new(), update });
+                self.crdt_wire.push(entry.sequence);
+                Ok(None)
+            }
+            WireBody::Frame { .. } => {
+                Err(Refusal::new(RefusalCode::Unsupported, format!("entry {} is an opaque frame, not part of either journal", entry.sequence)))
+            }
         }
-    }
-
-    fn record(&mut self, entry: &EntryView) -> Result<(), Refusal> {
-        let delivery = decode_entry(entry)?;
-        self.note(entry.sequence, &delivery.edit);
-        Ok(())
     }
 
     fn peers_of(client: &Client, own: Role, own_presence: &Presence) -> Vec<Peer> {
@@ -124,34 +162,44 @@ impl CabinetSession {
 
 impl Session for CabinetSession {
     fn join(&mut self, role: Role, since: Option<u64>) -> Result<Join, Refusal> {
-        let client = match since {
-            Some(sequence) => self.endpoint.resume_from(&self.display, sequence),
-            None => self.endpoint.join(&self.display),
-        }
-        .map_err(map_error)?;
+        // One dial reads the room's whole stream; both journals are derived from it here. The room
+        // numbers its stream, not the seam's two, so a resume by an adapter version skips the
+        // applied prefix of the edit line instead of asking the room for a point it cannot name.
+        let client = self.endpoint.join(&self.display).map_err(map_error)?;
         let granted = wire_role(client.peer().role.as_str());
         if role != Role::Viewer && granted == Role::Viewer {
             return Err(Refusal::new(RefusalCode::BadRequest, format!("the ticket joined as a viewer; this handle asked for {role:?}")));
         }
         self.role = role;
         self.scopes.clear();
-        self.scanned = client.sequence();
+        self.edit_wire.clear();
+        self.crdt_journal.clear();
+        self.crdt_wire.clear();
+        self.scanned = 0;
+        let mut replay = Vec::new();
         for entry in client.entries() {
-            let delivery = decode_entry(entry)?;
-            for name in wire_scopes(&delivery.edit) {
-                let held = self.scopes.entry(name).or_insert(0);
-                *held = (*held).max(entry.sequence);
+            if let Some(delivery) = self.absorb(entry)? {
+                replay.push(delivery);
             }
         }
+        self.scanned = client.sequence();
+        let from = since.unwrap_or(0);
+        if from > self.edit_version() {
+            return Err(Refusal::new(
+                RefusalCode::Resync,
+                format!("the room's edit journal is at {} and this handle asked for {from}", self.edit_version()),
+            ));
+        }
+        replay.retain(|delivery| delivery.version > from);
         let join = Join {
-            version: client.sequence(),
+            version: self.edit_version(),
             // The wire's replica is a process generation; the adapter's identity space grants one
             // byte. The listener bounds a room at 64 peers, so consecutive generations never share
             // the low byte inside one room.
             replica: client.replica() as u8,
-            replay: client.entries().iter().map(decode_entry).collect::<Result<Vec<_>, _>>()?,
-            crdt_version: 0,
-            crdt_replay: Vec::new(),
+            replay,
+            crdt_version: self.crdt_version(),
+            crdt_replay: self.crdt_journal.clone(),
             peers: CabinetSession::peers_of(&client, role, &self.own_presence),
         };
         self.client = Some(client);
@@ -191,38 +239,90 @@ impl Session for CabinetSession {
         let body = Body::Command { scope: Scope::new(body), payload };
         let answer = client.submit(body).map_err(map_error);
         release(client, &held);
-        let version = answer?;
-        for name in wire_scopes(&edit) {
-            let written = self.scopes.entry(name).or_insert(0);
-            *written = (*written).max(version);
-        }
+        let sequence = answer?;
+        // The room's answer is already in the link's journal; split it (and anything the room sent
+        // with it) so the edit's own version is a count, not the room's sequence.
+        self.scan_new()?;
+        let version = self
+            .edit_wire
+            .iter()
+            .position(|wire| *wire == sequence)
+            .map(|index| index as u64 + 1)
+            .ok_or_else(|| Refusal::new(RefusalCode::Resync, "the room sequenced the edit but this handle did not read it back"))?;
         Ok(Accepted { version })
     }
 
     fn receive(&mut self, since: u64) -> Result<Vec<Delivery>, Refusal> {
-        let entries = {
+        {
             let client = self.client.as_mut().ok_or_else(|| Refusal::new(RefusalCode::Resync, "the handle has not joined a room"))?;
-            client.receive(since).map_err(map_error)?
+            client.drain(QUIET).map_err(map_error)?;
+        }
+        self.scan_new()?;
+        let wire_from = if since == 0 {
+            0
+        } else {
+            match usize::try_from(since - 1).ok().and_then(|index| self.edit_wire.get(index)) {
+                Some(wire) => *wire,
+                None => {
+                    return Err(Refusal::new(
+                        RefusalCode::Resync,
+                        format!("this handle holds edit version {}; the replica asked for {since}", self.edit_version()),
+                    ));
+                }
+            }
         };
-        let mut deliveries = Vec::with_capacity(entries.len());
-        for entry in &entries {
-            let delivery = decode_entry(entry)?;
-            self.note(entry.sequence, &delivery.edit);
-            deliveries.push(delivery);
-            self.scanned = self.scanned.max(entry.sequence);
+        let tail = self.client.as_ref().map(|client| client.tail(wire_from)).unwrap_or_default();
+        let mut deliveries = Vec::new();
+        for entry in &tail {
+            if !matches!(entry.body, WireBody::Command { .. }) {
+                continue;
+            }
+            let Some(version) = self.edit_wire.iter().position(|wire| *wire == entry.sequence).map(|index| index as u64 + 1) else {
+                continue;
+            };
+            let (_, edit) = decode_command(entry)?;
+            deliveries.push(Delivery { version, author: String::new(), edit });
         }
         Ok(deliveries)
     }
 
-    fn submit_crdt(&mut self, _update: Vec<u8>) -> Result<Accepted, Refusal> {
-        Err(Refusal::new(
-            RefusalCode::Unsupported,
-            "the listener numbers crdt.* bodies in the edit journal; this transport carries the edit line only",
-        ))
+    fn submit_crdt(&mut self, update: Vec<u8>) -> Result<Accepted, Refusal> {
+        if !self.role.may_edit() {
+            return Err(Refusal::new(RefusalCode::ReadOnly, "a viewer reads and does not write"));
+        }
+        {
+            let client = self.client.as_mut().ok_or_else(|| Refusal::new(RefusalCode::Resync, "the handle has not joined a room"))?;
+            client.drain(QUIET).map_err(map_error)?;
+        }
+        self.scan_new()?;
+        let body = Body::Crdt { kind: TEXT_UPDATE_KIND.to_owned(), payload: update };
+        let sequence = {
+            let client = self.client.as_mut().ok_or_else(|| Refusal::new(RefusalCode::Resync, "the handle has not joined a room"))?;
+            client.submit(body).map_err(map_error)?
+        };
+        self.scan_new()?;
+        let version = self
+            .crdt_wire
+            .iter()
+            .position(|wire| *wire == sequence)
+            .map(|index| index as u64 + 1)
+            .ok_or_else(|| Refusal::new(RefusalCode::Resync, "the room sequenced the text update but this handle did not read it back"))?;
+        Ok(Accepted { version })
     }
 
-    fn crdt_updates(&mut self, _since: u64) -> Result<Vec<CrdtDelivery>, Refusal> {
-        Ok(Vec::new())
+    fn crdt_updates(&mut self, since: u64) -> Result<Vec<CrdtDelivery>, Refusal> {
+        {
+            let client = self.client.as_mut().ok_or_else(|| Refusal::new(RefusalCode::Resync, "the handle has not joined a room"))?;
+            client.drain(QUIET).map_err(map_error)?;
+        }
+        self.scan_new()?;
+        if since > self.crdt_version() {
+            return Err(Refusal::new(
+                RefusalCode::Resync,
+                format!("the text journal is at {} and the replica asked for {since}", self.crdt_version()),
+            ));
+        }
+        Ok(self.crdt_journal.iter().filter(|delivery| delivery.version > since).cloned().collect())
     }
 
     fn publish_presence(&mut self, presence: Presence) -> Result<(), Refusal> {
@@ -271,24 +371,15 @@ fn release(client: &mut Client, scopes: &[String]) {
     }
 }
 
-fn decode_entry(entry: &EntryView) -> Result<Delivery, Refusal> {
-    let payload = match &entry.body {
-        WireBody::Command { payload, .. } => payload,
-        WireBody::Crdt { .. } => {
-            return Err(Refusal::new(
-                RefusalCode::Unsupported,
-                format!("entry {} is a crdt.* body; this transport numbers the edit line only", entry.sequence),
-            ));
-        }
-        WireBody::Frame { .. } => {
-            return Err(Refusal::new(RefusalCode::Unsupported, format!("entry {} is an opaque frame, not an edit", entry.sequence)));
-        }
+/// Decode one command entry into the edit it carries and the base it was built on.
+fn decode_command(entry: &EntryView) -> Result<(u64, Edit), Refusal> {
+    let WireBody::Command { payload, .. } = &entry.body else {
+        return Err(Refusal::new(RefusalCode::Unsupported, format!("entry {} is not a command", entry.sequence)));
     };
-    let bytes = STANDARD.decode(payload.as_bytes()).map_err(|_| Refusal::new(RefusalCode::BadRequest, "the body payload is not base64"))?;
-    let (_, edit) = decode_edit(&bytes).map_err(|error| Refusal::new(RefusalCode::BadRequest, error.to_string()))?;
-    // The wire envelope carries no author; the adapter applies the edit without one. A panel that
-    // names the author reads it from the edit's own comment or tracked-change record.
-    Ok(Delivery { version: entry.sequence, author: String::new(), edit })
+    let bytes = STANDARD
+        .decode(payload.as_bytes())
+        .map_err(|_| Refusal::new(RefusalCode::BadRequest, format!("entry {} has a payload that is not base64", entry.sequence)))?;
+    decode_edit(&bytes).map_err(|error| Refusal::new(RefusalCode::BadRequest, error.to_string()))
 }
 
 fn decode_presence(payload: &str) -> Option<Presence> {

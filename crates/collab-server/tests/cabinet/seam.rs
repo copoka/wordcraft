@@ -1,14 +1,14 @@
 //! The adapter's seam over the cabinet link, against the real listener: two peers converging on one
-//! document, a stale edit refused before it reaches the room, and a reconnect that replays only the
-//! missed tail.
+//! document, a stale edit refused before it reaches the room, a reconnect that takes only the missed
+//! edit, and the text line carried beside the document line.
 
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use craft_live::Role as LiveRole;
-use wordcraft_collab_adapter::seam::{Cursor, RefusalCode, Role};
-use wordcraft_collab_adapter::{DocSession, Edit};
+use craft_live::{DocumentId, ElementId, ReplicaId, Role as LiveRole, TextId, TextOp, Texts};
+use wordcraft_collab_adapter::seam::{Cursor, RefusalCode, Role, Session};
+use wordcraft_collab_adapter::{DocSession, Edit, TextStore, TextUpdate, encode_text_update};
 use wordcraft_collab_cabinet::CabinetSession;
 use wordcraft_collab_client::Endpoint;
 use wordcraft_doc::props::CharProps;
@@ -85,19 +85,22 @@ fn a_stale_edit_is_refused_before_it_reaches_the_room() {
     let (state, addr, handle) = start(temp_dir());
     let base = document("hello");
     let mut alice = attach(addr, "alice", LiveRole::Edit, Role::Editor, &base);
-    let mut bob = attach(addr, "bob", LiveRole::Edit, Role::Editor, &base);
     let block = alice.ids.id_at(0).expect("the paragraph has an id");
-
     alice.submit(Edit::InsertText { block, at: 5, text: " world".into() }).expect("alice types");
-    // Bob has not synced: his edit is built on version 0, before the paragraph changed.
-    let stale = bob.submit(Edit::InsertText { block, at: 0, text: "X".into() }).expect_err("the paragraph moved under him");
-    assert_eq!(stale.code, RefusalCode::Stale);
-    assert_eq!(bob.text(), "hello", "nothing was sequenced");
 
-    sync_until(&mut bob, "hello world");
-    assert_eq!(bob.submit(Edit::InsertText { block, at: 0, text: "X".into() }).expect("the rebuilt edit lands"), 2);
+    // Bob joins after the edit, so his transport has it in the join's edit replay; an edit built on
+    // version 0 is behind that and is refused before it is sent.
+    let mut bob = CabinetSession::new(Endpoint::new(addr, DOC, ticket(LiveRole::Edit, "bob")), "bob");
+    let join = bob.join(Role::Editor, None).expect("bob joins after the edit");
+    assert_eq!(join.replay.len(), 1, "the join hands bob the edit line");
+    let stale = bob.submit(Edit::InsertText { block, at: 0, text: "X".into() }, 0).expect_err("the paragraph moved under him");
+    assert_eq!(stale.code, RefusalCode::Stale);
+    assert_eq!(state.room(DOC).expect("room lookup").map(|room| room.sequence()), Some(1), "nothing was sequenced");
+
+    // Rebuilt on the version bob joined at, the same edit lands and both replicas read it.
+    let rebuilt = bob.submit(Edit::InsertText { block, at: 0, text: "X".into() }, join.version).expect("the rebuilt edit lands");
+    assert_eq!(rebuilt.version, 2);
     sync_until(&mut alice, "Xhello world");
-    assert_eq!(alice.text(), bob.text());
     stop(&state, addr, handle);
 }
 
@@ -117,6 +120,107 @@ fn a_reconnect_replays_only_the_missed_tail() {
     bob.submit(Edit::InsertText { block, at: 11, text: "!".into() }).expect("bob types after the reconnect");
     sync_until(&mut alice, "hello world!");
     assert_eq!(alice.version(), 2);
+    stop(&state, addr, handle);
+}
+
+#[test]
+fn the_room_carries_the_text_line_beside_the_document_line() {
+    let (state, addr, handle) = start(temp_dir());
+    let base = document("hello");
+    let mut alice = attach(addr, "alice", LiveRole::Edit, Role::Editor, &base);
+    let block = alice.ids.id_at(0).expect("the paragraph has an id");
+    let document = DocumentId::new(DOC);
+    let text = TextId::new("body:0");
+    let alice_texts = TextStore::new(document.clone());
+    alice_texts.create(&document, &text).expect("alice creates the text");
+
+    // A command and a `crdt.*` body share the room's one sequence...
+    assert_eq!(alice.submit(Edit::InsertText { block, at: 5, text: " world".into() }).expect("alice types"), 1);
+    let opening =
+        TextUpdate { text: text.clone(), op: TextOp::Insert { id: ElementId { replica: ReplicaId(1), counter: 0 }, after: None, text: 'a' } };
+    assert_eq!(alice.submit_crdt(encode_text_update(&opening)).expect("alice types into the text line"), 1);
+    assert_eq!(state.room(DOC).expect("room lookup").map(|room| room.sequence()), Some(2), "the room sequenced both bodies");
+
+    // ...and the seam numbers the two journals separately: neither line has a gap where the other
+    // body took its room sequence.
+    assert_eq!(alice.version(), 1);
+    for delivery in alice.sync_crdt().expect("alice takes her own text entry") {
+        alice_texts.ingest(&delivery.update).expect("the entry decodes");
+    }
+    assert_eq!(alice.crdt_version(), 1);
+    assert_eq!(alice_texts.read(&text).as_deref(), Some("a"));
+
+    // A late join receives both lines: the document as the edit replay, the text as the text replay.
+    let mut bob = attach(addr, "bob", LiveRole::Edit, Role::Editor, &base);
+    assert_eq!(bob.version(), 1, "the edit line counts commands only");
+    assert_eq!(bob.crdt_version(), 1);
+    assert_eq!(bob.text(), "hello world");
+    let bob_texts = TextStore::new(document.clone());
+    for delivery in bob.sync_crdt().expect("bob takes the text replay") {
+        bob_texts.ingest(&delivery.update).expect("the entry decodes");
+    }
+    assert_eq!(bob_texts.read(&text).as_deref(), Some("a"));
+
+    // A text update and an edit land in either order; each line keeps its own count.
+    let reply = TextUpdate {
+        text: text.clone(),
+        op: TextOp::Insert {
+            id: ElementId { replica: ReplicaId(2), counter: 0 },
+            after: Some(ElementId { replica: ReplicaId(1), counter: 0 }),
+            text: 'b',
+        },
+    };
+    assert_eq!(bob.submit_crdt(encode_text_update(&reply)).expect("bob appends"), 2);
+    for delivery in bob.sync_crdt().expect("bob reads his own entry back") {
+        bob_texts.ingest(&delivery.update).expect("the entry decodes");
+    }
+    assert_eq!(bob_texts.read(&text).as_deref(), Some("ab"));
+    assert_eq!(bob.submit(Edit::InsertText { block, at: 11, text: "!".into() }).expect("bob types"), 2);
+    assert_eq!(bob.version(), 2);
+    assert_eq!(bob.crdt_version(), 2);
+
+    sync_until(&mut alice, "hello world!");
+    assert_eq!(alice.version(), 2, "the edit line numbers commands only");
+    for delivery in alice.sync_crdt().expect("alice takes both text entries") {
+        alice_texts.ingest(&delivery.update).expect("the entry decodes");
+    }
+    assert_eq!(alice_texts.read(&text).as_deref(), Some("ab"));
+    assert_eq!(alice.crdt_version(), 2);
+    stop(&state, addr, handle);
+}
+
+#[test]
+fn presence_is_latest_wins_and_a_departure_drops_the_peer() {
+    let (state, addr, handle) = start(temp_dir());
+    let base = document("hello");
+    let mut alice = attach(addr, "alice", LiveRole::Edit, Role::Editor, &base);
+    let mut bob = attach(addr, "bob", LiveRole::Edit, Role::Editor, &base);
+    let block = alice.ids.id_at(0).expect("the paragraph has an id");
+
+    alice.set_caret(block, 1).expect("alice moves her caret");
+    alice.set_caret(block, 4).expect("alice moves it again");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let peer = loop {
+        bob.sync().expect("bob reads presence with the tail");
+        if let Some(peer) = bob.peers().into_iter().find(|peer| peer.presence.caret == Some(Cursor { block, offset: 4 })) {
+            break peer;
+        }
+        assert!(Instant::now() < deadline, "bob never saw alice's latest caret");
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(peer.role, Role::Editor);
+
+    // A peer that leaves is gone from the panel the other window draws.
+    drop(alice);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        bob.sync().expect("bob reads the departure");
+        if bob.peers().len() == 1 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the panel still lists a peer that left");
+        thread::sleep(Duration::from_millis(20));
+    }
     stop(&state, addr, handle);
 }
 

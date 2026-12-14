@@ -1050,3 +1050,33 @@ mergeable; new `origin/main` drift keeps merge → host gate → fork push.
 **Next.** (1) Carry the cabinet's commit callback and the document lease over the wire. (2) Make the
 text line the only author of typed characters and carry a structural change's text onto it.
 (3) Keep the three PRs mergeable; re-pin `craft-live` only when `#8139`/`#8201` moves the head.
+### 5.118 The cabinet's commit and the document's lease cross the wire (2026-12-14, 15:0xZ)
+
+- **Increment 21.** `DocSession::commit` builds the `.docx` from the lease-holding replica and hands
+  it to the new `Session::commit_file` (a backend that holds the document keeps the default);
+  `CabinetSession` sends the bytes with the expected etag over `ClientMsg::Commit` and the listener
+  answers `ServerMsg::Committed {version, etag}` or a refusal. The window is the builder because the
+  listener keeps no document model; a file larger than a frame carries is `TooLarge` before writing.
+- **The callback.** `collab-server::cabinet::CommitSink` is the cabinet's callback: a deployment
+  points it at the cabinet's HTTP callback, `RefusingSink` answers `unavailable` when none is
+  installed, `MemoryCabinet` (version, etag, bytes, `409` on a moved etag) is the case store.
+- **The lease.** Per cabinet session: a writer's join offers it (`Joined.lease`, then `Lease`
+  broadcasts), the first takes it, a second only has its *commit* refused `lease` — writes are not
+  gated, so the room stays multi-editor. The holder's last socket frees it on disconnect, a
+  reconnecting window takes it, and a lease silent for `LEASE_TTL` (120 s) goes to the next commit.
+- **Cases.** Two at the cabinet over the real listener: an owner commit crosses the socket into the
+  file store (version, etag, the stored `.docx` carries the room's text); a second window of another
+  cabinet session is refused `Lease` and overwrites nothing; after the holder's window closes the
+  waiting window commits and holds the lease, and a reconnecting window takes it back; a moved file
+  is `Conflict` with the window's own `.docx` as the copy, its bytes and etag untouched. The seam
+  case that asserted "no cabinet lease" now asserts the first writer holds it. Sixteen cases.
+- **Text line.** Unchanged: typed characters are still authored through `TextBridge` (§5.117).
+- **Checks** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `b214723e8`: 7513 run, 7513 passed, 8 skipped (2 more than §5.117: the two commit cases). `.github` untouched;
+  pin `83724dbd`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; this slice is truth-only.
+
+**Next.** (1) Make the text line the only author of typed characters. (2) Point the listener's
+`CommitSink` at the cabinet's HTTP callback; carry a larger file by chunks. (3) Keep the three PRs
+mergeable; re-pin `craft-live` only when `#8139`/`#8201` moves the head.

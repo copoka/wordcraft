@@ -1080,3 +1080,36 @@ text line the only author of typed characters and carry a structural change's te
 **Next.** (1) Make the text line the only author of typed characters. (2) Point the listener's
 `CommitSink` at the cabinet's HTTP callback; carry a larger file by chunks. (3) Keep the three PRs
 mergeable; re-pin `craft-live` only when `#8139`/`#8201` moves the head.
+
+### 5.119 The text line authors typed characters; structural text joins it (2026-12-14, 17:0xZ)
+
+- **Increment 22.** `a5c4a292c`. `TextBridge::reconcile(before, ids_before, after, ids_after)`
+  returns the `TextOp`s for the blocks a local command changed: typed characters (authored on the
+  text line only — the window no longer submits their structured text edit, so concurrent typing
+  in one paragraph merges instead of one being refused `Stale`), a restored block's paragraphs, a
+  comment marker's placeholders, a paragraph insertion, and the removal of a removed block's text.
+  It is scoped to the command's own before/after, so a peer's text mirror is never authored twice.
+- **Projection.** `TextBridge::project` is the other direction: a replica applies the merged
+  reading to its document (minimal delete/insert through the document's own primitives, an
+  insertion taking the formatting at its offset). Only texts that received a merged update are
+  dirty, and an object placeholder waits for its structured edit, so an in-flight structured
+  change is not undone. A typed-change undo step records only the text inverse; the diff's
+  companion run patch stays local.
+- **Ordering.** Authored element counters start high and decrease, so a fresh character sorts
+  before the earlier authored sibling at its anchor (typing `A`, `l`, `i` at one anchor reads in
+  order). `sync` takes the structured tail first and the text line second.
+- **Cases.** A window's typing leaves the structured version at zero and both windows converge
+  (`ui-egui::collab`, existing cases tightened); a restored block and a comment marker reach the
+  text line and a typed change projects into a peer document (`collab-adapter` unit cases); two
+  cabinets typing concurrently into one paragraph over the real listener converge on the text
+  line with edit version 0 and two text entries (`cabinet/seam`).
+- **Checks** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `a5c4a292c`: fmt, clippy, test (7516 run,
+  7516 passed, 8 skipped — 3 more than §5.118), i18n-report, language, doctest, assets, layers
+  and wasm green. `.github` untouched; pin `83724dbd`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; this slice is truth-only.
+
+**Next.** (1) Point the listener's `CommitSink` at the cabinet's HTTP callback and carry a larger
+file by chunks. (2) Keep the three PRs mergeable; re-pin `craft-live` only when `#8139`/`#8201`
+moves the head.

@@ -942,3 +942,39 @@ Gate: `cargo xtask ci` 9/9 on host `agents` (§5.118 records the run); `.github`
 change's text onto it. (2) Point the listener's `CommitSink` at the cabinet's HTTP callback and
 carry a large file by chunks or by reference. (3) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin
 `craft-live` only when a `#8139`/`#8201` merge moves the head.
+
+## The twenty-second increment: the text line authors typed characters (2026-12-14)
+
+A typed character had two authors: the structured `InsertText` on the document line and the
+`TextOp` the bridge mirrored beside it. That cost concurrency — a second peer typing in the same
+paragraph was refused `Stale` — and left structural text (a restored block, a comment marker) out
+of the text line. This increment gives the characters one author, the text line, and projects its
+reading back into the document.
+
+- **Reconcile.** `TextBridge::reconcile(before, ids_before, after, ids_after)` diffs only the
+  blocks a local command changed and returns the `TextOp`s that bring the text line to them:
+  typed characters, a restored block's paragraphs, a comment marker's placeholders, a paragraph
+  insertion, a removed block's tombstones. Scoping it to the command's own before/after means a
+  peer's mirror is never authored a second time. Authored element counters start at `u64::MAX`
+  and decrease, so a fresh character sorts before the earlier authored sibling at its anchor.
+- **Window.** A diff made only of plain `InsertText`/`DeleteRange` (and the run patch the diff
+  adds beside them) is text-line-only: the local replica advances with the same document
+  primitives and the difference goes out as `TextOp`s, with no textual structured edit. A
+  structural or formatting change stays on the structured line and its characters are carried
+  onto the text line after it. The window's undo records the text inverse only for such a step.
+- **Projection.** `TextBridge::project` applies the merged text reading to a replica's document
+  (minimal delete/insert, insertion taking the formatting in effect at its offset). Only texts
+  that received a merged update are dirty, so an in-flight structured edit is not undone, and a
+  difference touching an object placeholder waits for the structured line. `sync` takes the
+  structured tail before the text line.
+- **Cases.** A window's typing leaves the structured version at zero while both windows converge;
+  a typed change authors once on the text line and projects into a peer's document; a restored
+  block and a comment marker are carried onto the line; two cabinets typing concurrently into one
+  paragraph over the real listener converge on the text line (edit version 0, two text entries).
+
+Gate: `cargo xtask ci` 9/9 on host `agents` (§5.119 records the run); `.github` untouched; the
+`craft-live` pin stays `83724dbd`.
+
+**Next.** (1) Point the listener's `CommitSink` at the cabinet's HTTP callback and carry a large
+file by chunks or by reference. (2) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live`
+only when a `#8139`/`#8201` merge moves the head.

@@ -1214,3 +1214,28 @@ by reference if the cabinet's limit moves.
 fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
 (3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
 by reference if the cabinet's limit moves.
+
+### 5.124 `origin/main` `159070f8d8` merged (2026-12-14, 20:5xZ)
+
+- **What moved.** Merge `origin/main` `159070f8d8` (#10433, +2 commits, 6 files +11/-5) into
+  `collab/integration` as `5aba23103` (parents `ab509b14e` + `159070f8d8`, `--no-ff`, no
+  conflicts). The stream is `#7990` only: table gridlines hidden by default and gridline
+  defaults recorded without conflicting with other updates — `crates/engine/src/view.rs`,
+  `crates/engine/src/tests.rs`, `crates/ui-egui/src/canvas/tests/overlays.rs`,
+  `docs/gaps.md`, `docs/ui-parity.md`, `docs/progress/2026-12-09-wordcraft-7990.md`.
+  `.github` tree, the `83724dbd` craft-live pin and `Cargo.lock` are byte-identical before
+  and after; `origin/main` is an ancestor (behind 0).
+- **Gate** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `5aba23103`: fmt, clippy, test
+  (7551 run, 7551 passed, 8 skipped), i18n-report, language, doctest, assets, layers and wasm
+  green (`.craft/artifacts/20261214/wordcraft-gate-main-159070f8d8.log`).
+- **Push.** FF `ab509b14e → 5aba23103` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched. Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261214/wordcraft-main-drift-159070f8d8-20261214.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
+(3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large
+file by reference if the cabinet's limit moves.

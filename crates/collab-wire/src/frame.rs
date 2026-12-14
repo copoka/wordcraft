@@ -19,10 +19,19 @@ pub const PONG: u8 = 0xA;
 /// The size cap a frame is checked against before its payload is allocated.
 pub const MAX_FRAME: usize = 1 << 20;
 
-/// The largest `.docx` a commit frame can carry: base64 and the envelope must still fit
-/// [`MAX_FRAME`]. A cabinet with a larger file needs a chunked or by-reference commit, which the
-/// listener does not offer yet; the client refuses the commit as `too_large` instead of losing it.
+/// The largest `.docx` a single commit frame can carry: base64 and the envelope must still fit
+/// [`MAX_FRAME`]. A larger file travels in [`ClientMsg::CommitChunk`] frames, each carrying at most
+/// [`MAX_COMMIT_CHUNK`] raw bytes; the client sends one `Commit` frame for a small file and the
+/// begin/chunk/end sequence for a larger one.
 pub const MAX_COMMIT_FILE: usize = MAX_FRAME / 4 * 3 - 4096;
+
+/// The most raw bytes one chunk of a chunked commit carries: base64 and the envelope stay inside
+/// [`MAX_FRAME`] with the same margin as [`MAX_COMMIT_FILE`].
+pub const MAX_COMMIT_CHUNK: usize = MAX_COMMIT_FILE;
+
+/// The largest `.docx` a chunked commit may carry in total. The listener bounds the assembly buffer
+/// by this; a larger file is refused `too_large` before a chunk is kept.
+pub const MAX_COMMIT_TOTAL: usize = 16 * 1024 * 1024;
 
 /// The `101` answer to a client's upgrade request. The method, path and headers were checked.
 pub fn upgrade_response(key: &str) -> String {
@@ -154,6 +163,19 @@ pub enum ClientMsg {
         expected: Option<String>,
         file: String,
     },
+    /// The first frame of a chunked commit: the file is `total` bytes, sent in `CommitChunk`
+    /// frames and finished by `CommitEnd`. The listener checks the role and the total here, holds
+    /// the bytes for this connection only, and calls the cabinet once at the end.
+    CommitBegin {
+        expected: Option<String>,
+        total: usize,
+    },
+    /// One chunk of a chunked commit: base64 of at most [`MAX_COMMIT_CHUNK`] bytes, in order.
+    CommitChunk {
+        data: String,
+    },
+    /// The last frame of a chunked commit: the assembled file must be the declared total.
+    CommitEnd,
     Presence {
         kind: String,
         payload: String,

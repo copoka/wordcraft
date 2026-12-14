@@ -167,7 +167,17 @@ struct Connection {
     role: Role,
     /// The cabinet session the ticket names: the lease is granted and checked by it.
     cabinet: String,
+    /// A chunked commit that began on this connection and has not ended yet.
+    commit: Option<PendingCommit>,
     rx: Receiver<ServerMsg>,
+}
+
+/// A chunked commit being assembled for one connection. It never crosses to another connection and
+/// is dropped with it; the cabinet's sink sees the bytes only at `CommitEnd`, all at once.
+struct PendingCommit {
+    expected: Option<String>,
+    total: usize,
+    bytes: Vec<u8>,
 }
 
 fn ws_loop(reader: &mut BufReader<Stream>, state: &Arc<AppState>) -> io::Result<()> {
@@ -273,7 +283,7 @@ fn authenticate(reader: &mut BufReader<Stream>, state: &Arc<AppState>) -> io::Re
     let peer = frame::peer_view(&joined.peer);
     let lease = room.lease_session();
     write_message(reader.get_mut(), &frame::joined_view(&joined, &claims.sid, lease.as_deref(), presence), state)?;
-    Ok(Some(Connection { room, session: joined.session, peer, role: claims.role, cabinet: claims.sid, rx }))
+    Ok(Some(Connection { room, session: joined.session, peer, role: claims.role, cabinet: claims.sid, commit: None, rx }))
 }
 
 /// The socket after the join: client frames in, the room's outbox and answered requests out.
@@ -317,30 +327,77 @@ fn dispatch(reader: &mut BufReader<Stream>, state: &Arc<AppState>, connection: &
         }
     };
     // A commit is a request the connection answers with its own `Committed` frame, not a signal
-    // the room fans out; it is handled before the result-shaped dispatch below.
-    if let ClientMsg::Commit { expected, file } = &message {
-        let Some(file) = base64_decode(file) else {
-            refuse(reader.get_mut(), "malformed", "the commit's file is not base64", state)?;
-            return Ok(true);
-        };
-        if file.len() > frame::MAX_COMMIT_FILE {
-            refuse(reader.get_mut(), "too_large", "the room's commit frame carries a file this size", state)?;
+    // the room fans out; it is handled before the result-shaped dispatch below. A file that fits
+    // one frame is the single `Commit`; a larger file is assembled from begin/chunk/end frames
+    // on this connection and reaches the cabinet only when the last chunk matches the total.
+    match &message {
+        ClientMsg::Commit { expected, file } => {
+            if connection.commit.is_some() {
+                refuse(reader.get_mut(), "malformed", "a commit is already in progress on this connection", state)?;
+                return Ok(true);
+            }
+            let Some(file) = base64_decode(file) else {
+                refuse(reader.get_mut(), "malformed", "the commit's file is not base64", state)?;
+                return Ok(true);
+            };
+            if file.len() > frame::MAX_COMMIT_FILE {
+                refuse(reader.get_mut(), "too_large", "the room's commit frame carries a file this size", state)?;
+                return Ok(true);
+            }
+            return finish_commit(reader, state, connection, expected.as_deref(), &file);
+        }
+        ClientMsg::CommitBegin { expected, total } => {
+            if connection.commit.is_some() {
+                refuse(reader.get_mut(), "malformed", "a commit is already in progress on this connection", state)?;
+                return Ok(true);
+            }
+            if *total > frame::MAX_COMMIT_TOTAL {
+                refuse(
+                    reader.get_mut(),
+                    "too_large",
+                    &format!("the commit is {total} bytes and a chunked commit carries at most {}", frame::MAX_COMMIT_TOTAL),
+                    state,
+                )?;
+                return Ok(true);
+            }
+            if connection.role == Role::View {
+                refuse(reader.get_mut(), "read_only", "a viewer does not commit", state)?;
+                return Ok(true);
+            }
+            connection.commit = Some(PendingCommit { expected: expected.clone(), total: *total, bytes: Vec::new() });
             return Ok(true);
         }
-        if connection.role == Role::View {
-            refuse(reader.get_mut(), "read_only", "a viewer does not commit", state)?;
+        ClientMsg::CommitChunk { data } => {
+            let Some(pending) = connection.commit.as_mut() else {
+                refuse(reader.get_mut(), "malformed", "a commit chunk arrived before the commit began", state)?;
+                return Ok(true);
+            };
+            let Some(chunk) = base64_decode(data) else {
+                connection.commit = None;
+                refuse(reader.get_mut(), "malformed", "a commit chunk is not base64", state)?;
+                return Ok(true);
+            };
+            if pending.bytes.len().saturating_add(chunk.len()) > pending.total {
+                connection.commit = None;
+                refuse(reader.get_mut(), "too_large", "the commit carries more bytes than it declared", state)?;
+                return Ok(true);
+            }
+            pending.bytes.extend_from_slice(&chunk);
             return Ok(true);
         }
-        return match connection.room.commit(&connection.cabinet, expected.as_deref(), &file, state.sink()) {
-            Ok(committed) => {
-                let answer = ServerMsg::Committed { version: committed.version, etag: committed.etag };
-                write_message(reader.get_mut(), &answer, state).map(|()| true)
+        ClientMsg::CommitEnd => {
+            let Some(pending) = connection.commit.take() else {
+                refuse(reader.get_mut(), "malformed", "a commit end arrived before the commit began", state)?;
+                return Ok(true);
+            };
+            if pending.bytes.len() != pending.total {
+                let detail = format!("the commit carried {} of {} declared bytes", pending.bytes.len(), pending.total);
+                refuse(reader.get_mut(), "malformed", &detail, state)?;
+                return Ok(true);
             }
-            Err((code, detail)) => {
-                refuse(reader.get_mut(), &code, &detail, state)?;
-                Ok(true)
-            }
-        };
+            return finish_commit(reader, state, connection, pending.expected.as_deref(), &pending.bytes);
+        }
+        _ => {}
     }
     let result = match message {
         ClientMsg::Join { .. } => Err(("already_joined".to_owned(), "this connection already joined".to_owned())),
@@ -354,7 +411,7 @@ fn dispatch(reader: &mut BufReader<Stream>, state: &Arc<AppState>, connection: &
             })
         }),
         // Handled above, before the connection-level answer.
-        ClientMsg::Commit { .. } => Ok(()),
+        ClientMsg::Commit { .. } | ClientMsg::CommitBegin { .. } | ClientMsg::CommitChunk { .. } | ClientMsg::CommitEnd => Ok(()),
         ClientMsg::Presence { kind, payload } => {
             base64_decode(&payload).ok_or_else(|| ("malformed".to_owned(), "the presence payload is not base64".to_owned())).and_then(|payload| {
                 let peer = &connection.peer;
@@ -376,6 +433,31 @@ fn dispatch(reader: &mut BufReader<Stream>, state: &Arc<AppState>, connection: &
         Err((code, detail)) => {
             refuse(reader.get_mut(), &code, &detail, state)?;
             Ok(code != "malformed")
+        }
+    }
+}
+
+/// Hand the assembled file to the room's commit, which checks the lease and calls the cabinet's
+/// sink; the connection answers its own `Committed` or refusal frame.
+fn finish_commit(
+    reader: &mut BufReader<Stream>,
+    state: &Arc<AppState>,
+    connection: &Connection,
+    expected: Option<&str>,
+    file: &[u8],
+) -> io::Result<bool> {
+    if connection.role == Role::View {
+        refuse(reader.get_mut(), "read_only", "a viewer does not commit", state)?;
+        return Ok(true);
+    }
+    match connection.room.commit(&connection.cabinet, expected, file, state.sink()) {
+        Ok(committed) => {
+            let answer = ServerMsg::Committed { version: committed.version, etag: committed.etag };
+            write_message(reader.get_mut(), &answer, state).map(|()| true)
+        }
+        Err((code, detail)) => {
+            refuse(reader.get_mut(), &code, &detail, state)?;
+            Ok(true)
         }
     }
 }

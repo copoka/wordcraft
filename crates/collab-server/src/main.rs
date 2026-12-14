@@ -10,12 +10,13 @@
 //! Endpoints: `GET /healthz`, `GET /metrics`, `GET /ws` (WebSocket, ticket in the first frame).
 //! Tickets are HS256 and name the application, the document and the role; the key is read once
 //! and never logged. Every accepted body is durable in the room's journal before its sequence is
-//! acknowledged, so a restart replays the same tail.
+//! acknowledged, so a restart replays the same tail. `COLLAB_CABINET_URL` installs the cabinet's
+//! HTTP commit callback (`HttpCabinetSink`); without it every commit is refused `unavailable`.
 
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use wordcraft_collab_server::{AppState, Config, server};
+use wordcraft_collab_server::{AppState, Config, HttpCabinetSink, server};
 
 fn main() -> ExitCode {
     let config = match Config::from_env() {
@@ -33,8 +34,18 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let mut state = AppState::new(config);
+    if let Some(url) = std::env::var("COLLAB_CABINET_URL").ok().filter(|value| !value.is_empty()) {
+        match HttpCabinetSink::new(&url) {
+            Ok(sink) => state = state.with_sink(Arc::new(sink)),
+            Err(message) => {
+                eprintln!("wordcraft-collab-server: COLLAB_CABINET_URL: {message}");
+                return ExitCode::from(2);
+            }
+        }
+    }
     eprintln!("wordcraft-collab-server: listening on {bind}");
-    match server::serve(Arc::new(AppState::new(config)), listener) {
+    match server::serve(Arc::new(state), listener) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("wordcraft-collab-server: stopped: {error}");

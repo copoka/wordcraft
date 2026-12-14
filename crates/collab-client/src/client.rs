@@ -293,18 +293,28 @@ impl Client {
     /// The listener holds no document model: the window that holds the lease builds the `.docx`
     /// and sends it. `expected` is the etag the last accepted commit returned. A room whose lease
     /// belongs to another cabinet session answers `lease`; a cabinet that moved answers `conflict`
-    /// and stores nothing. A file larger than [`frame::MAX_COMMIT_FILE`] is refused here, before a
-    /// frame too large for the room is written.
+    /// and stores nothing. A file up to [`frame::MAX_COMMIT_FILE`] travels in one `Commit` frame;
+    /// a larger file up to [`frame::MAX_COMMIT_TOTAL`] travels in begin/chunk/end frames, each
+    /// chunk at most [`frame::MAX_COMMIT_CHUNK`] bytes, and a file over the total is refused here
+    /// as `too_large` before anything is written.
     pub fn commit(&mut self, expected: Option<&str>, file: &[u8]) -> Result<Committed, ClientError> {
-        if file.len() > frame::MAX_COMMIT_FILE {
+        if file.len() > frame::MAX_COMMIT_TOTAL {
             return Err(ClientError::Refused {
                 code: "too_large".to_owned(),
-                detail: format!("the file is {} bytes and a commit frame carries at most {}", file.len(), frame::MAX_COMMIT_FILE),
+                detail: format!("the file is {} bytes and a commit carries at most {}", file.len(), frame::MAX_COMMIT_TOTAL),
             });
         }
         self.drain(SETTLE)?;
-        let message = ClientMsg::Commit { expected: expected.map(str::to_owned), file: STANDARD.encode(file) };
-        self.send(&message)?;
+        if file.len() <= frame::MAX_COMMIT_FILE {
+            let message = ClientMsg::Commit { expected: expected.map(str::to_owned), file: STANDARD.encode(file) };
+            self.send(&message)?;
+        } else {
+            self.send(&ClientMsg::CommitBegin { expected: expected.map(str::to_owned), total: file.len() })?;
+            for chunk in file.chunks(frame::MAX_COMMIT_CHUNK) {
+                self.send(&ClientMsg::CommitChunk { data: STANDARD.encode(chunk) })?;
+            }
+            self.send(&ClientMsg::CommitEnd)?;
+        }
         loop {
             let Some(message) = self.next(ANSWER_WAIT)? else {
                 return Err(ClientError::Timeout("the commit"));

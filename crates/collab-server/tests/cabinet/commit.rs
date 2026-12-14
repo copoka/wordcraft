@@ -3,7 +3,9 @@
 //! waits for the lease to free. Every case dials the real listener over a real socket, with the
 //! cabinet's file store behind the callback.
 
-use std::sync::Arc;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,7 +14,7 @@ use wordcraft_collab_adapter::seam::{CommitRefusalCode, Role};
 use wordcraft_collab_adapter::{DocSession, Edit};
 use wordcraft_collab_cabinet::CabinetSession;
 use wordcraft_collab_client::Endpoint;
-use wordcraft_collab_server::MemoryCabinet;
+use wordcraft_collab_server::{HttpCabinetSink, MemoryCabinet, frame};
 use wordcraft_doc::props::CharProps;
 use wordcraft_doc::{Block, Document, Paragraph, StoryRef};
 
@@ -128,5 +130,161 @@ fn a_moved_cabinet_file_is_a_conflict_and_the_window_keeps_its_own_copy() {
     assert_eq!(cabinet.etag(), outside.etag, "the cabinet was not overwritten");
     assert_eq!(cabinet.bytes(), stored, "the cabinet still holds its own version");
     assert_eq!(alice.cabinet_etag(), Some("2"), "a refused commit leaves the etag the window has");
+    stop(&state, addr, handle);
+}
+
+#[test]
+fn a_file_larger_than_one_frame_commits_in_chunks() {
+    let cabinet = MemoryCabinet::new();
+    let (state, addr, handle) = start_with_sink(temp_dir(), Arc::new(cabinet.clone()));
+    let mut alice = Endpoint::new(addr, DOC, ticket(LiveRole::Edit, "alice")).join("alice").expect("alice joins");
+    let size = frame::MAX_COMMIT_FILE + 400_000;
+    assert!(size <= frame::MAX_COMMIT_TOTAL);
+    let bytes: Vec<u8> = (0..size).map(|index| (index % 251) as u8).collect();
+    let committed = alice.commit(None, &bytes).expect("the cabinet takes a file larger than one frame");
+    assert_eq!(committed.version, 2);
+    assert_eq!(cabinet.bytes(), bytes, "the chunks reach the cabinet in order, whole");
+    stop(&state, addr, handle);
+}
+
+/// One request the test cabinet's HTTP callback received.
+struct HttpRequest {
+    method: String,
+    target: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl HttpRequest {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+    }
+}
+
+fn read_request(socket: &mut TcpStream) -> HttpRequest {
+    socket.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
+    let mut raw = Vec::new();
+    let mut buffer = [0u8; 4096];
+    let head_end = loop {
+        let read = socket.read(&mut buffer).expect("read request");
+        assert!(read > 0, "the request ended before its headers");
+        raw.extend_from_slice(&buffer[..read]);
+        if let Some(index) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+            break index + 4;
+        }
+    };
+    let head = String::from_utf8(raw[..head_end].to_vec()).expect("utf8 head");
+    let mut lines = head.split("\r\n");
+    let start = lines.next().expect("request line");
+    let mut parts = start.split_whitespace();
+    let method = parts.next().expect("method").to_owned();
+    let target = parts.next().expect("target").to_owned();
+    let mut headers = Vec::new();
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let (name, value) = line.split_once(':').expect("header");
+        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_owned()));
+    }
+    let length: usize = headers.iter().find(|(name, _)| name == "content-length").and_then(|(_, value)| value.parse().ok()).unwrap_or(0);
+    let mut body = raw[head_end..].to_vec();
+    while body.len() < length {
+        let read = socket.read(&mut buffer).expect("read body");
+        assert!(read > 0, "the request ended before its body");
+        body.extend_from_slice(&buffer[..read]);
+    }
+    body.truncate(length);
+    HttpRequest { method, target, headers, body }
+}
+
+/// A local cabinet callback that answers each commit with the next `(status, body)` pair.
+fn http_cabinet(answers: Vec<(u16, String)>) -> (String, Arc<Mutex<Vec<HttpRequest>>>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let base = format!("http://{addr}/api/v1/files");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&seen);
+    let handle = thread::spawn(move || {
+        for (status, body) in answers {
+            let (mut socket, _) = listener.accept().expect("accept");
+            let request = read_request(&mut socket);
+            recorded.lock().expect("lock").push(request);
+            let reason = match status {
+                200 => "OK",
+                401 => "Unauthorized",
+                409 => "Conflict",
+                413 => "Payload Too Large",
+                503 => "Service Unavailable",
+                _ => "Answer",
+            };
+            let head = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).expect("write head");
+            socket.write_all(body.as_bytes()).expect("write body");
+        }
+    });
+    (base, seen, handle)
+}
+
+#[test]
+fn the_http_callback_receives_the_room_file_and_the_expected_etag() {
+    let (base, seen, http) = http_cabinet(vec![(200, r#"{"version":2,"etag":"2"}"#.to_owned()), (200, r#"{"version":3,"etag":"3"}"#.to_owned())]);
+    let sink = HttpCabinetSink::new(&base).expect("the callback URL parses");
+    let (state, addr, handle) = start_with_sink(temp_dir(), Arc::new(sink));
+    let base_doc = document("hello");
+    let mut alice = attach(addr, "alice", Role::Owner, &base_doc);
+    let block = alice.ids.id_at(0).expect("the paragraph has an id");
+    alice.submit(Edit::InsertText { block, at: 5, text: " world".into() }).expect("alice types");
+
+    let first = alice.commit().expect("the cabinet callback takes the room's file");
+    assert_eq!(first.version, 2);
+    assert_eq!(first.etag, "2");
+    alice.submit(Edit::InsertText { block, at: 11, text: " again".into() }).expect("alice types on");
+    let second = alice.commit().expect("the second commit carries the new expected etag");
+    assert_eq!(second.version, 3);
+
+    http.join().expect("the callback thread");
+    let requests = seen.lock().expect("lock");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].method, "PUT");
+    assert_eq!(requests[0].target, "/api/v1/files/cabinet-doc/content");
+    assert_eq!(requests[0].header("if-match"), None, "the first commit has no etag yet");
+    assert_eq!(requests[1].header("if-match"), Some("2"), "the next commit is checked against the etag the cabinet returned");
+    assert_eq!(
+        requests[0].header("content-type"),
+        Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        "the cabinet receives the .docx content type"
+    );
+    let stored = wordcraft_docx::read(&requests[0].body).expect("the callback body is a .docx");
+    assert_eq!(stored.plain_text(StoryRef::Body), "hello world");
+    let stored = wordcraft_docx::read(&requests[1].body).expect("the callback body is a .docx");
+    assert_eq!(stored.plain_text(StoryRef::Body), "hello world again");
+    stop(&state, addr, handle);
+}
+
+#[test]
+fn the_http_callback_maps_the_cabinets_refusals() {
+    let (base, _seen, http) =
+        http_cabinet(vec![(409, "the cabinet holds version 4".to_owned()), (401, "expired".to_owned()), (503, "down".to_owned())]);
+    let sink = HttpCabinetSink::new(&base).expect("the callback URL parses");
+    let (state, addr, handle) = start_with_sink(temp_dir(), Arc::new(sink));
+    let base_doc = document("hello");
+    let mut alice = attach(addr, "alice", Role::Owner, &base_doc);
+
+    let conflict = alice.commit().expect_err("409 is a conflict");
+    assert_eq!(conflict.code, CommitRefusalCode::Conflict);
+    assert!(conflict.detail.contains("version 4"), "the cabinet's reason reaches the window: {}", conflict.detail);
+    assert!(conflict.copy.is_some(), "the window keeps its own file on a conflict");
+
+    let unauthorized = alice.commit().expect_err("401 is unauthorized");
+    assert_eq!(unauthorized.code, CommitRefusalCode::Unauthorized);
+
+    let unavailable = alice.commit().expect_err("503 is unavailable, not a refusal");
+    assert_eq!(unavailable.code, CommitRefusalCode::Unavailable);
+
+    http.join().expect("the callback thread");
     stop(&state, addr, handle);
 }

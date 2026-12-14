@@ -8,7 +8,12 @@
 //! an etag and the bytes, and refuses a commit whose expected etag is not the current one, the same
 //! contract the adapter's in-process `MockCabinet` models.
 
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde::Deserialize;
 
 /// The cabinet's file version and the etag the next commit is checked against.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,4 +148,225 @@ impl CommitSink for MemoryCabinet {
         state.bytes = file.to_vec();
         Ok(Committed { version: state.version, etag: state.etag.clone() })
     }
+}
+
+/// How long a cabinet callback exchange may take in total.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest answer head or body this sink reads from the cabinet.
+const MAX_ANSWER_HEAD: usize = 64 * 1024;
+const MAX_ANSWER_BODY: usize = 64 * 1024;
+
+/// The cabinet's HTTP commit callback: the listener's [`CommitSink`] over the cabinet's own URL.
+///
+/// `base_url` is the cabinet's file-content endpoint root (`http://host:port/api/v1/files`); a
+/// commit is `PUT {base_url}/{document}/content` with the `.docx` as the body,
+/// `Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document` and
+/// `If-Match: {expected}` when the window already holds an etag. The cabinet answers `200`/`201`
+/// with `{"version": N, "etag": "..."}`; `409` is [`CommitFailureCode::Conflict`], `401`/`403`
+/// [`CommitFailureCode::Unauthorized`], `413` [`CommitFailureCode::TooLarge`], a `5xx` or an
+/// unreachable callback [`CommitFailureCode::Unavailable`], and any other answer
+/// [`CommitFailureCode::Refused`]. The sink never stores anything itself.
+#[derive(Clone, Debug)]
+pub struct HttpCabinetSink {
+    host: String,
+    port: u16,
+    base_path: String,
+    timeout: Duration,
+}
+
+impl HttpCabinetSink {
+    /// A callback for `base_url`; only plain `http://` is spoken here.
+    pub fn new(base_url: &str) -> Result<HttpCabinetSink, String> {
+        let rest = base_url.strip_prefix("http://").ok_or_else(|| format!("the cabinet callback URL must start with http:// (got {base_url:?})"))?;
+        let (authority, path) = match rest.split_once('/') {
+            Some((authority, path)) => (authority, format!("/{}", path.trim_matches('/'))),
+            None => (rest, String::new()),
+        };
+        if authority.is_empty() {
+            return Err("the cabinet callback URL has no host".to_owned());
+        }
+        let (host, port) = split_authority(authority)?;
+        Ok(HttpCabinetSink { host, port, base_path: path.trim_end_matches('/').to_owned(), timeout: COMMIT_TIMEOUT })
+    }
+
+    /// Replace the exchange timeout (the tests point their local callback at a short one).
+    pub fn with_timeout(mut self, timeout: Duration) -> HttpCabinetSink {
+        self.timeout = timeout;
+        self
+    }
+
+    /// One `PUT` exchange: the status and the answer body.
+    fn exchange(&self, target: &str, body: &[u8], expected: Option<&str>) -> Result<(u16, Vec<u8>), CommitFailure> {
+        let addresses: Vec<_> = (self.host.as_str(), self.port)
+            .to_socket_addrs()
+            .map_err(|error| CommitFailure::new(CommitFailureCode::Unavailable, format!("the cabinet callback address does not resolve: {error}")))?
+            .collect();
+        let mut last_error = None;
+        let mut socket = None;
+        for address in addresses {
+            match TcpStream::connect_timeout(&address, self.timeout) {
+                Ok(stream) => {
+                    socket = Some(stream);
+                    break;
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        let mut socket = socket.ok_or_else(|| {
+            let reason = last_error.map(|error| error.to_string()).unwrap_or_else(|| "no address".to_owned());
+            CommitFailure::new(CommitFailureCode::Unavailable, format!("the cabinet callback cannot be reached: {reason}"))
+        })?;
+        socket.set_read_timeout(Some(self.timeout)).map_err(unavailable)?;
+        socket.set_write_timeout(Some(self.timeout)).map_err(unavailable)?;
+        let host_header = if self.port == 80 { self.host.clone() } else { format!("{}:{}", self.host, self.port) };
+        let mut head = format!(
+            "PUT {target} HTTP/1.1\r\nHost: {host_header}\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\nContent-Length: {}\r\n",
+            body.len()
+        );
+        if let Some(expected) = expected {
+            head.push_str(&format!("If-Match: {expected}\r\n"));
+        }
+        head.push_str("Connection: close\r\n\r\n");
+        socket.write_all(head.as_bytes()).map_err(unavailable)?;
+        socket.write_all(body).map_err(unavailable)?;
+        socket.flush().map_err(unavailable)?;
+
+        let mut raw = Vec::new();
+        let head_end = loop {
+            if raw.len() > MAX_ANSWER_HEAD {
+                return Err(CommitFailure::new(CommitFailureCode::Refused, "the cabinet's answer head is larger than the limit"));
+            }
+            let mut buffer = [0u8; 4096];
+            let read = socket.read(&mut buffer).map_err(unavailable)?;
+            if read == 0 {
+                return Err(CommitFailure::new(CommitFailureCode::Unavailable, "the cabinet closed the connection before answering the commit"));
+            }
+            raw.extend_from_slice(&buffer[..read]);
+            if let Some(index) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                break index + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&raw[..head_end]).into_owned();
+        let mut lines = head.split("\r\n");
+        let status_line = lines.next().unwrap_or("");
+        let mut parts = status_line.split_whitespace();
+        let version = parts.next().unwrap_or("");
+        let status = parts.next().unwrap_or("");
+        if !version.starts_with("HTTP/") {
+            return Err(CommitFailure::new(CommitFailureCode::Refused, format!("the cabinet answered {status_line:?}, which is not HTTP")));
+        }
+        let status: u16 = status
+            .parse()
+            .map_err(|_| CommitFailure::new(CommitFailureCode::Refused, format!("the cabinet's status line is not a status: {status_line:?}")))?;
+        let mut content_length = None;
+        for line in lines {
+            if let Some((name, value)) = line.split_once(':')
+                && name.trim().eq_ignore_ascii_case("content-length")
+            {
+                content_length = value.trim().parse::<usize>().ok();
+            }
+        }
+        if content_length.is_some_and(|length| length > MAX_ANSWER_BODY) {
+            return Err(CommitFailure::new(CommitFailureCode::Refused, "the cabinet's answer body is larger than the limit"));
+        }
+        let mut answer = raw[head_end..].to_vec();
+        if let Some(length) = content_length {
+            while answer.len() < length {
+                let mut buffer = [0u8; 4096];
+                let read = socket.read(&mut buffer).map_err(unavailable)?;
+                if read == 0 {
+                    break;
+                }
+                answer.extend_from_slice(&buffer[..read]);
+            }
+            answer.truncate(length);
+        } else {
+            loop {
+                if answer.len() > MAX_ANSWER_BODY {
+                    return Err(CommitFailure::new(CommitFailureCode::Refused, "the cabinet's answer body is larger than the limit"));
+                }
+                let mut buffer = [0u8; 4096];
+                let read = socket.read(&mut buffer).map_err(unavailable)?;
+                if read == 0 {
+                    break;
+                }
+                answer.extend_from_slice(&buffer[..read]);
+            }
+        }
+        Ok((status, answer))
+    }
+}
+
+impl CommitSink for HttpCabinetSink {
+    fn commit(&self, document: &str, file: &[u8], expected: Option<&str>) -> Result<Committed, CommitFailure> {
+        let target = format!("{}/{}/content", self.base_path, percent_encode(document));
+        let (status, body) = self.exchange(&target, file, expected)?;
+        let detail = || answer_detail(&body);
+        match status {
+            200 | 201 => {
+                #[derive(Deserialize)]
+                struct Answer {
+                    version: u64,
+                    etag: String,
+                }
+                let answer: Answer = serde_json::from_slice(&body).map_err(|error| {
+                    CommitFailure::new(CommitFailureCode::Refused, format!("the cabinet's commit answer is not {{version, etag}}: {error}"))
+                })?;
+                Ok(Committed { version: answer.version, etag: answer.etag })
+            }
+            409 => Err(CommitFailure::new(CommitFailureCode::Conflict, format!("the cabinet answered 409 Conflict: {}", detail()))),
+            401 | 403 => Err(CommitFailure::new(CommitFailureCode::Unauthorized, format!("the cabinet answered {status}: {}", detail()))),
+            413 => Err(CommitFailure::new(CommitFailureCode::TooLarge, format!("the cabinet answered 413: {}", detail()))),
+            500..=599 => Err(CommitFailure::new(CommitFailureCode::Unavailable, format!("the cabinet answered {status}: {}", detail()))),
+            other => Err(CommitFailure::new(CommitFailureCode::Refused, format!("the cabinet answered {other}: {}", detail()))),
+        }
+    }
+}
+
+fn unavailable(error: std::io::Error) -> CommitFailure {
+    CommitFailure::new(CommitFailureCode::Unavailable, format!("the cabinet callback failed: {error}"))
+}
+
+fn answer_detail(body: &[u8]) -> String {
+    String::from_utf8_lossy(body).trim().chars().take(240).collect()
+}
+
+/// Split an authority into host and port, understanding bracketed IPv6 and an absent port.
+fn split_authority(authority: &str) -> Result<(String, u16), String> {
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let (host, tail) = rest.split_once(']').ok_or_else(|| "the cabinet callback URL has an unclosed IPv6 host".to_owned())?;
+        let port = match tail {
+            "" => 80,
+            _ => tail
+                .strip_prefix(':')
+                .ok_or_else(|| "the cabinet callback URL has trailing text after the IPv6 host".to_owned())?
+                .parse::<u16>()
+                .map_err(|_| "the cabinet callback URL has a port that is not a number".to_owned())?,
+        };
+        (host.to_owned(), port)
+    } else {
+        match authority.rsplit_once(':') {
+            Some((host, port)) => {
+                (host.to_owned(), port.parse::<u16>().map_err(|_| "the cabinet callback URL has a port that is not a number".to_owned())?)
+            }
+            None => (authority.to_owned(), 80),
+        }
+    };
+    if host.is_empty() {
+        return Err("the cabinet callback URL has no host".to_owned());
+    }
+    Ok((host, port))
+}
+
+/// Percent-encode one path segment: everything but the RFC 3986 unreserved characters.
+fn percent_encode(segment: &str) -> String {
+    let mut encoded = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
 }

@@ -11,9 +11,10 @@
 //! The room never parses a payload: a command, a `crdt.*` body and a frame cross it as opaque
 //! bytes, so the adapter's edits and the shared `Texts` journal keep their own encodings. A commit
 //! is the exception the cabinet asked for: the window that holds the lease sends the room's
-//! `.docx`, the listener checks the lease and role, and hands the bytes to the [`CommitSink`] that
-//! stands for the cabinet's callback. A listener without a callback refuses every commit
-//! `unavailable` rather than pretending to store it.
+//! `.docx` (in one frame, or in chunks for a larger file), the listener checks the lease and role,
+//! and hands the bytes to the [`CommitSink`] that stands for the cabinet's callback — the
+//! deployment installs [`HttpCabinetSink`] over its HTTP endpoint. A listener without a callback
+//! refuses every commit `unavailable` rather than pretending to store it.
 //!
 //! The envelope and the ticket are not defined here: they are `wordcraft-collab-wire`, the same
 //! definition the cabinet's client speaks, re-exported below so a listener and its tests keep one
@@ -30,7 +31,7 @@ pub mod server;
 pub mod store;
 pub mod tls;
 
-pub use cabinet::{CommitFailure, CommitFailureCode, CommitSink, Committed, MemoryCabinet, RefusingSink};
+pub use cabinet::{CommitFailure, CommitFailureCode, CommitSink, Committed, HttpCabinetSink, MemoryCabinet, RefusingSink};
 pub use tls::TlsFiles;
 
 use std::collections::HashMap;

@@ -11,6 +11,7 @@
 //! an error — the web path reaches its room through the host bridge instead
 //! (`docs/collab/host-bridge.md`).
 
+#[cfg(target_arch = "wasm32")]
 use crate::client::ClientError;
 
 #[cfg(not(target_arch = "wasm32"))]

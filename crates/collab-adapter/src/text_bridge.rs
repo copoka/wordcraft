@@ -23,18 +23,41 @@
 //!   a remote entry is merged on arrival; the engine deduplicates a repeat and reorders safely, so
 //!   a replay leaves the reading where it was.
 //!
-//! The bridge does not drive the document. The structured line still changes the document, and
-//! this replica mirrors the character content of the paragraphs so that the room has real text
-//! operations from the app, not only from the tests. That is the increment: a later one can make
-//! the text line the only author of typed characters.
+//! The bridge is the projection between a replica's document and the room's text line. Typed
+//! characters have one author — the text line: a typing change is applied to the local document and
+//! its paragraph difference goes out as `TextOp`s, never as a second textual structured edit.
+//! Structural changes (a restored block, a comment marker, a paragraph insertion) still travel on
+//! the structured line, and [`TextBridge::reconcile`] carries the characters they bring onto the
+//! text line so both lines read the same document. [`TextBridge::project`] is the other direction:
+//! a replica applies the merged text reading to its document, so a peer's typed characters reach
+//! the page without a structured edit at all.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use craft_live::{DocumentId, ElementId, ReplicaId, TextId, TextOp};
 
-use crate::edit::{Edit, TextFragment};
+use crate::edit::{Edit, TextFragment, apply, paragraph_paths};
 use crate::ids::{BlockId, IdMap};
 use crate::texts::{TextStore, TextUpdate};
+use wordcraft_doc::{Blocks, Document, Path, Pos, StoryRef};
+
+/// Why the text line could not bring a paragraph into the document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectError {
+    /// The document primitive refused the change.
+    Apply(String),
+}
+
+impl fmt::Display for ProjectError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProjectError::Apply(detail) => write!(f, "the text line could not change the document: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for ProjectError {}
 
 /// The replica the base text is seeded on. It is the **highest** replica, not `0`, because the
 /// reference engine orders siblings by [`ElementId`] (replica, then counter): a character authored
@@ -113,6 +136,10 @@ pub struct TextBridge {
     /// The next element counter for authored characters; element ids are scoped by the text.
     next: u64,
     orders: BTreeMap<TextId, Order>,
+    /// Texts that received a merged update and may need projecting into the document. A paragraph
+    /// the document changed through a structured edit is not here until the line's own update
+    /// arrives, so a projection never undoes a structured change that is still in flight.
+    dirty: BTreeSet<TextId>,
 }
 
 impl TextBridge {
@@ -123,8 +150,16 @@ impl TextBridge {
     /// the same base produce the same text state byte for byte. `replica` is the number the relay
     /// grants this peer; authored characters use `replica + 1`.
     pub fn seed(document: impl Into<DocumentId>, replica: u8, doc: &wordcraft_doc::Document) -> TextBridge {
-        let mut bridge =
-            TextBridge { store: TextStore::new(document), local: ReplicaId(u64::from(replica).saturating_add(1)), next: 0, orders: BTreeMap::new() };
+        // Authored counters start at the top and only decrease, so a fresh character is the first
+        // child of its anchor and an insertion sorts before the author's earlier character that
+        // currently follows that anchor (the RGA sibling order key is the element id).
+        let mut bridge = TextBridge {
+            store: TextStore::new(document),
+            local: ReplicaId(u64::from(replica).saturating_add(1)),
+            next: u64::MAX,
+            orders: BTreeMap::new(),
+            dirty: BTreeSet::new(),
+        };
         let ids = IdMap::bind(doc, 0);
         let mut counter = 0u64;
         bridge.seed_blocks(wordcraft_doc::StoryRef::Body, &doc.body, &ids, 0, &mut counter);
@@ -225,6 +260,116 @@ impl TextBridge {
             TextOp::Insert { id, after, text } => order.insert(id, after, text),
             TextOp::Delete { id } => order.delete(id),
         }
+        self.dirty.insert(update.text.clone());
+    }
+
+    /// The text operations that bring the bridge to the paragraphs this command changed, already
+    /// merged into the bridge.
+    ///
+    /// `before`/`ids_before` and `after`/`ids_after` are the local images around one command (one
+    /// edit or a run of edits). Only blocks whose text differs between the two are reconciled, so a
+    /// peer's change that happened to be replayed meanwhile is never minted a second time: the
+    /// characters a structural edit brings — a restored block, a comment marker, a paragraph
+    /// insertion — are authored here once, and a typed change is authored here and nowhere else.
+    pub fn reconcile(&mut self, before: &Document, ids_before: &IdMap, after: &Document, ids_after: &IdMap) -> Vec<TextUpdate> {
+        let before_texts = paragraph_texts(before, ids_before);
+        let mut updates = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (block, story, path) in paragraph_entries(after, ids_after) {
+            let Some(para) = after.para(story, &Path(path)) else { continue };
+            let id = text_id(block);
+            seen.insert(id.clone());
+            let changed = before_texts.get(&block).map(String::as_str) != Some(para.text.as_str()) || !self.orders.contains_key(&id);
+            if changed {
+                updates.extend(self.reconcile_text(&id, &para.text));
+            }
+        }
+        let gone: Vec<TextId> = self.orders.keys().filter(|id| !seen.contains(*id)).cloned().collect();
+        for id in gone {
+            if self.orders.get(&id).is_some_and(|order| !order.visible().is_empty()) {
+                updates.extend(self.reconcile_text(&id, ""));
+            }
+        }
+        updates
+    }
+
+    /// Bring the document's paragraph texts to what this replica reads on the text line.
+    ///
+    /// A typed character reaches a peer only as a `TextOp`; this is where it lands on the page.
+    /// Each changed paragraph gets the minimal delete/insert through the document's own primitives,
+    /// and an insertion takes the formatting in effect at its offset. A difference that would add
+    /// or remove an inline object is left for the structured line, whose edit already carries it.
+    pub fn project(&mut self, doc: &mut Document, ids: &mut IdMap) -> Result<usize, ProjectError> {
+        let targets = paragraph_entries(doc, ids);
+        let mut changed = 0usize;
+        for (block, story, path) in targets {
+            let id = text_id(block);
+            if !self.dirty.contains(&id) {
+                continue;
+            }
+            let Some(desired) = self.text(block) else { continue };
+            let Some(para) = doc.para(story, &Path(path.clone())) else { continue };
+            if para.text == desired {
+                self.dirty.remove(&id);
+                continue;
+            }
+            let (prefix, end, inserted) = byte_change(&para.text, &desired);
+            let removed = para.text.get(prefix..end).unwrap_or_default();
+            if inserted.contains('\u{FFFC}') || removed.contains('\u{FFFC}') {
+                // An object placeholder arrives or leaves with its structured edit; projecting it
+                // as plain text would drop the object. Keep the text dirty until the document
+                // line has caught up and the readings agree.
+                continue;
+            }
+            if end > prefix {
+                apply(doc, ids, &Edit::DeleteRange { block, from: prefix, to: end }).map_err(|error| ProjectError::Apply(error.to_string()))?;
+            }
+            if !inserted.is_empty() {
+                let props = doc.para(story, &Path(path.clone())).map(|para| para.props_at(prefix).clone()).unwrap_or_default();
+                doc.insert_text(&Pos::new(story, Path(path), prefix), &inserted, &props).map_err(|error| ProjectError::Apply(error.to_string()))?;
+            }
+            self.dirty.remove(&id);
+            changed = changed.saturating_add(1);
+        }
+        Ok(changed)
+    }
+
+    fn reconcile_text(&mut self, text: &TextId, desired: &str) -> Vec<TextUpdate> {
+        if !self.orders.contains_key(text) {
+            self.orders.entry(text.clone()).or_default();
+            self.store.ensure_text(text);
+            return self.mint_inserts(text, 0, desired);
+        }
+        let current = self.orders.get(text).map(Order::text).unwrap_or_default();
+        if current == desired {
+            return Vec::new();
+        }
+        let old: Vec<char> = current.chars().collect();
+        let new: Vec<char> = desired.chars().collect();
+        let mut prefix = 0usize;
+        while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
+            prefix = prefix.saturating_add(1);
+        }
+        let mut suffix = 0usize;
+        while suffix < old.len().saturating_sub(prefix)
+            && suffix < new.len().saturating_sub(prefix)
+            && old[old.len().saturating_sub(1).saturating_sub(suffix)] == new[new.len().saturating_sub(1).saturating_sub(suffix)]
+        {
+            suffix = suffix.saturating_add(1);
+        }
+        let new_mid: String = new[prefix..new.len().saturating_sub(suffix)].iter().collect();
+        let visible = self.orders.get(text).map(Order::visible).unwrap_or_default();
+        let end = old.len().saturating_sub(suffix).min(visible.len());
+        let start = prefix.min(end);
+        let doomed: Vec<ElementId> = visible[start..end].to_vec();
+        let mut updates = Vec::new();
+        for id in doomed {
+            let op = TextOp::Delete { id };
+            self.merge(&TextUpdate { text: text.clone(), op });
+            updates.push(TextUpdate { text: text.clone(), op });
+        }
+        updates.extend(self.mint_inserts(text, prefix, &new_mid));
+        updates
     }
 
     /// The text operations a local [`Edit`] contributes, in order, already merged into the bridge.
@@ -309,7 +454,7 @@ impl TextBridge {
         let mut updates = Vec::new();
         for scalar in value.chars() {
             let id = ElementId { replica: self.local, counter: self.next };
-            self.next = self.next.saturating_add(1);
+            self.next = self.next.saturating_sub(1);
             let op = TextOp::Insert { id, after, text: scalar };
             self.merge(&TextUpdate { text: text.clone(), op });
             updates.push(TextUpdate { text: text.clone(), op });
@@ -327,13 +472,66 @@ fn char_index(text: &str, at: usize) -> Option<usize> {
     Some(text[..at].chars().count())
 }
 
+/// Every paragraph of the document's stories with its session id: the body and each part, tables
+/// included.
+fn paragraph_entries(doc: &Document, ids: &IdMap) -> Vec<(BlockId, StoryRef, Vec<u32>)> {
+    let mut entries = Vec::new();
+    let mut stories: Vec<(StoryRef, &Blocks)> = vec![(StoryRef::Body, &doc.body)];
+    for (&part, data) in &doc.parts {
+        stories.push((StoryRef::Part(part), &data.blocks));
+    }
+    for (story, blocks) in stories {
+        for path in paragraph_paths(blocks) {
+            if let Some(block) = ids.id_for_story(story, &path) {
+                entries.push((block, story, path));
+            }
+        }
+    }
+    entries
+}
+
+/// The paragraph texts of `doc`, keyed by their session ids.
+fn paragraph_texts(doc: &Document, ids: &IdMap) -> BTreeMap<BlockId, String> {
+    let mut texts = BTreeMap::new();
+    for (block, story, path) in paragraph_entries(doc, ids) {
+        if let Some(para) = doc.para(story, &Path(path)) {
+            texts.insert(block, para.text.clone());
+        }
+    }
+    texts
+}
+
+/// The minimal byte change from `current` to `desired`: the shared prefix length, the byte offset
+/// where the removed span ends, and the inserted text.
+fn byte_change(current: &str, desired: &str) -> (usize, usize, String) {
+    let old: Vec<char> = current.chars().collect();
+    let new: Vec<char> = desired.chars().collect();
+    let mut prefix = 0usize;
+    while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
+        prefix = prefix.saturating_add(1);
+    }
+    let mut suffix = 0usize;
+    while suffix < old.len().saturating_sub(prefix)
+        && suffix < new.len().saturating_sub(prefix)
+        && old[old.len().saturating_sub(1).saturating_sub(suffix)] == new[new.len().saturating_sub(1).saturating_sub(suffix)]
+    {
+        suffix = suffix.saturating_add(1);
+    }
+    let prefix_bytes: usize = old[..prefix].iter().map(|scalar| scalar.len_utf8()).sum();
+    let suffix_bytes: usize = old[old.len().saturating_sub(suffix)..].iter().map(|scalar| scalar.len_utf8()).sum();
+    let end_bytes = current.len().saturating_sub(suffix_bytes);
+    let inserted: String = new[prefix..new.len().saturating_sub(suffix)].iter().collect();
+    (prefix_bytes, end_bytes, inserted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{TextBridge, text_id};
-    use crate::edit::{Edit, TextFragment};
+    use crate::edit::{CommentAnchor, Edit, TextFragment, apply};
     use crate::ids::IdMap;
     use craft_live::DocumentId;
-    use wordcraft_doc::Document;
+    use wordcraft_doc::props::CharProps;
+    use wordcraft_doc::{Block, Comment, Document, Paragraph, Path, Pos, StoryRef};
 
     fn seeded(text: &str, replica: u8) -> (Document, TextBridge) {
         let doc = Document::from_text(text);
@@ -425,5 +623,71 @@ mod tests {
         }
         assert_eq!(bob.text(block).as_deref(), Some("bc"));
         assert_eq!(alice.text(block), bob.text(block));
+    }
+
+    #[test]
+    fn a_typed_change_is_authored_on_the_line_and_projects_into_a_peer_document() {
+        let base = Document::from_text("hello");
+        let ids = IdMap::bind(&base, 0);
+        let block = ids.id_at(0).expect("the paragraph");
+        let mut alice = TextBridge::seed(DocumentId::new("doc"), 1, &base);
+        let mut bob = TextBridge::seed(DocumentId::new("doc"), 2, &base);
+        let mut after = base.clone();
+        after.insert_text(&Pos::body(0, 0), "Hi ", &CharProps::default()).expect("the characters land");
+        let updates = alice.reconcile(&base, &ids, &after, &ids);
+        assert_eq!(updates.len(), 3, "one text operation per typed scalar, and nothing structured");
+        for update in &updates {
+            bob.merge(update);
+        }
+        assert_eq!(bob.text(block).as_deref(), Some("Hi hello"));
+        let mut bob_doc = base.clone();
+        let mut bob_ids = ids.clone();
+        assert_eq!(bob.project(&mut bob_doc, &mut bob_ids).expect("the text line reaches the page"), 1);
+        assert_eq!(bob_doc.para(StoryRef::Body, &Path(vec![0])).map(|para| para.text.clone()), Some("Hi hello".into()));
+        assert_eq!(bob_doc.plain_text(StoryRef::Body), "Hi hello");
+    }
+
+    #[test]
+    fn reconcile_carries_a_restored_block_and_a_comment_marker_onto_the_line() {
+        let base = Document::from_text("hello");
+        let ids = IdMap::bind(&base, 0);
+        let block = ids.id_at(0).expect("the paragraph");
+        let mut bridge = TextBridge::seed(DocumentId::new("doc"), 1, &base);
+
+        let mut after = base.clone();
+        let mut after_ids = ids.clone();
+        let restored = after_ids.allocate_many(1).expect("one id");
+        apply(
+            &mut after,
+            &mut after_ids,
+            &Edit::InsertBlock {
+                story: StoryRef::Body,
+                after: Some(block),
+                block: Box::new(Block::Para(Paragraph::with_text("restored", CharProps::default()))),
+                ids: restored.clone(),
+            },
+        )
+        .expect("the block is restored");
+        let updates = bridge.reconcile(&base, &ids, &after, &after_ids);
+        assert_eq!(updates.len(), 8, "the restored block's characters are carried onto the line");
+        assert_eq!(bridge.text(restored[0]).as_deref(), Some("restored"));
+
+        let mut with_comment = after.clone();
+        let mut comment_ids = after_ids.clone();
+        let node = comment_ids.allocate_many(1).expect("the comment paragraph id");
+        let comment = Comment { author: "ann".into(), date: "2026-12-14T00:00:00Z".into(), part: 1, ..Comment::default() };
+        let blocks = vec![wordcraft_doc::para_block(Paragraph::with_text("note", CharProps::default()))];
+        let anchors = vec![CommentAnchor { block, at: 1, end: false }, CommentAnchor { block, at: 4, end: true }];
+        apply(
+            &mut with_comment,
+            &mut comment_ids,
+            &Edit::InsertComment { id: 1, comment: Box::new(comment), blocks: Box::new(blocks), ids: node.clone(), anchors },
+        )
+        .expect("the comment is inserted");
+        bridge.reconcile(&after, &after_ids, &with_comment, &comment_ids);
+        let marked = with_comment.para(StoryRef::Body, &Path(vec![0])).expect("the paragraph").text.clone();
+        assert!(marked.contains('\u{FFFC}'), "the markers are in the paragraph's stored text");
+        assert_eq!(bridge.text(block), Some(marked), "the markers reach the text line");
+        assert_eq!(bridge.text(node[0]).as_deref(), Some("note"), "the comment story's text is on the line");
     }
 }

@@ -28,7 +28,7 @@ use wordcraft_collab_adapter::edit::{Edit, apply};
 use wordcraft_collab_adapter::seam::{CommitRefusal, Committed, Cursor, Lease, Peer, Presence, Refusal, Role, Session as Transport};
 use wordcraft_collab_adapter::session::DocSession;
 use wordcraft_collab_adapter::text_bridge::TextBridge;
-use wordcraft_collab_adapter::{BlockId, DocumentId, IdMap};
+use wordcraft_collab_adapter::{BlockId, DocumentId};
 use wordcraft_doc::{Document, Path, Pos};
 use wordcraft_layout::DocLayout;
 
@@ -168,15 +168,27 @@ impl Collab {
         self.texts.text(block)
     }
 
-    /// Take the room's text line into the replica. The structured line still carries the document;
-    /// this keeps the text replica current so a later edit maps its offsets against the right text.
-    fn sync_texts(&mut self) -> Result<(), Refusal> {
-        for delivery in self.session.sync_crdt()? {
+    /// Take the room's text line into the replica and bring the document's paragraphs to it.
+    ///
+    /// A peer's typed characters arrive only as `TextOp`s; projecting the merged reading into the
+    /// document is what puts them on this page. Returns how many paragraphs the projection changed.
+    fn sync_texts(&mut self) -> Result<usize, String> {
+        for delivery in self.session.sync_crdt().map_err(|refusal| refusal.to_string())? {
             if let Ok(update) = wordcraft_collab_adapter::decode_text_update(&delivery.update) {
                 self.texts.merge(&update);
             }
         }
-        Ok(())
+        self.texts.project(&mut self.session.doc, &mut self.session.ids).map_err(|error| error.to_string())
+    }
+
+    /// Send `update` to the room's text line, merging it locally already done by the bridge.
+    fn publish_text(&mut self, updates: Vec<wordcraft_collab_adapter::TextUpdate>) -> Result<usize, String> {
+        let mut sent = 0usize;
+        for update in updates {
+            self.session.submit_crdt(wordcraft_collab_adapter::encode_text_update(&update)).map_err(|refusal| refusal.to_string())?;
+            sent = sent.saturating_add(1);
+        }
+        Ok(sent)
     }
 
     /// What the panel shows.
@@ -293,8 +305,22 @@ impl Collab {
     fn take_back(&mut self, step: Step) -> Result<Step, String> {
         let mut replay = Vec::with_capacity(step.inverses.len());
         for edit in step.inverses.into_iter().rev() {
-            let inverse = inverse_of(&self.session, &edit)?;
-            self.session.submit(edit).map_err(|refusal| refusal.to_string())?;
+            let before = self.session.doc.clone();
+            let ids_before = self.session.ids.clone();
+            let mut after = before.clone();
+            let mut ids_after = ids_before.clone();
+            let effect = apply(&mut after, &mut ids_after, &edit).map_err(|error| error.to_string())?;
+            let inverse = effect.inverse;
+            if is_text_line_edit(&edit) {
+                // A typed change is authored on the text line only; the local replica advances
+                // with the same primitives and the paragraph difference goes out as `TextOp`s.
+                self.session.doc = after.clone();
+                self.session.ids = ids_after.clone();
+            } else {
+                self.session.submit(edit).map_err(|refusal| refusal.to_string())?;
+            }
+            let updates = self.texts.reconcile(&before, &ids_before, &after, &ids_after);
+            self.publish_text(updates)?;
             replay.push(inverse);
         }
         Ok(Step { inverses: replay, typing: false, stamp_ms: craft::platform::clock::monotonic_ms() })
@@ -351,30 +377,34 @@ pub fn sync(app: &mut WordApp) -> usize {
     if collab.document != app.session.document_id() {
         return 0;
     }
+    let mut changed = 0usize;
     match collab.session.sync() {
-        Ok(0) => {
-            // The structured line may be quiet while the text line has entries: take them so the
-            // next keystroke maps its offset against the room's text.
-            let _ = collab.sync_texts();
-            0
-        }
-        Ok(changed) => {
-            // A command's own delivery is applied inside `submit`; anything this poll applies
-            // arrived from a peer, which ends this peer's typing run the way another person's
-            // keystroke does in Word.
+        Ok(0) => {}
+        Ok(count) => {
             collab.close_typing();
-            if collab.sync_texts().is_ok() {
-                collab.status = Status::Synchronized;
-            }
-            app.session.doc = collab.session.doc.clone();
-            app.session.touch();
-            changed
+            changed = changed.saturating_add(count);
+            collab.status = Status::Synchronized;
         }
         Err(refusal) => {
             collab.status = Status::Failed(refusal.to_string());
-            0
         }
     }
+    // A structured edit carries its text itself and projects the same reading onto the text line;
+    // only the text line's *new* characters (a peer's typing) move the page here.
+    match collab.sync_texts() {
+        Ok(projected) if projected > 0 => {
+            changed = changed.saturating_add(projected);
+            // A peer's text ends this peer's typing run the way another person's keystroke does.
+            collab.close_typing();
+        }
+        Ok(_) => {}
+        Err(_) => {}
+    }
+    if changed > 0 {
+        app.session.doc = collab.session.doc.clone();
+        app.session.touch();
+    }
+    changed
 }
 
 /// Rejoin the room through a new transport, replaying only what this replica missed, and show the
@@ -424,6 +454,7 @@ pub fn bridge_command(app: &mut WordApp, before: &Document, id: &str, continues_
     let now_ms = craft::platform::clock::monotonic_ms();
     let version_before = collab.session.version();
     let join = typing && continues_run && collab.typing_continues(now_ms);
+    let ids_before = collab.session.ids.clone();
     let edits = match wordcraft_collab_adapter::diff::diff(before, &app.session.doc, &mut collab.session.ids) {
         Ok(edits) => edits,
         Err(error) => {
@@ -434,51 +465,54 @@ pub fn bridge_command(app: &mut WordApp, before: &Document, id: &str, continues_
             ));
         }
     };
-    let submitted = edits.len() as u64;
-    // Each edit's inverse is this peer's undo step: record what landed even when a later edit of
-    // the same command is refused, so the room never holds an edit the window cannot take back.
+    // A typed change is authored on the text line only: the local replica takes the command's
+    // result and the paragraph difference goes out as `TextOp`s, with no second textual structured
+    // edit. A structural or formatting change travels on the structured line, and its characters
+    // are carried onto the text line afterwards.
+    let text_line_only = is_text_line_diff(&edits);
+    let submitted = if text_line_only { 0 } else { edits.len() as u64 };
     let mut inverses = Vec::new();
-    let mut seen_texts: BTreeSet<BlockId> = BTreeSet::new();
-    for edit in edits {
-        let inverse = match inverse_of(&collab.session, &edit) {
-            Ok(inverse) => inverse,
+    let mut after = before.clone();
+    let mut ids_after = ids_before.clone();
+    for edit in &edits {
+        let effect = match apply(&mut after, &mut ids_after, edit) {
+            Ok(effect) => effect,
             Err(error) => {
                 collab.record_own(inverses, typing, join, now_ms);
                 app.session.doc = collab.session.doc.clone();
-                return Err(crate::i18n::fmt(tl!("The live session cannot carry this edit ({reason}); nothing was changed"), &[("reason", &error)]));
+                return Err(crate::i18n::fmt(
+                    tl!("The live session cannot carry this edit ({reason}); nothing was changed"),
+                    &[("reason", &error.to_string())],
+                ));
             }
         };
-        // The paragraph's reading before this command, so the text line can map its offsets; only a
-        // text-bearing edit contributes to the lock-free line. The first edit of the command to
-        // touch a block is verified against it; a later one of the same command (the diff's delete
-        // then insert) maps against the bridge's advanced reading.
-        let text_pre = text_reading(before, &collab.session.ids, &edit);
-        let text_edit = clone_text_edit(&edit);
-        let first = match text_edit.as_ref().and_then(text_edit_block) {
-            Some(block) => seen_texts.insert(block),
-            None => true,
-        };
-        if let Err(refusal) = collab.session.submit(edit) {
+        let inverse = effect.inverse;
+        if !text_line_only && let Err(refusal) = collab.session.submit(edit.clone()) {
             collab.record_own(inverses, typing, join, now_ms);
             app.session.doc = collab.session.doc.clone();
             return Err(crate::i18n::fmt(tl!("The live session refused this edit ({reason})"), &[("reason", &refusal.to_string())]));
         }
-        // Publish the characters the command typed on the room's lock-free text line. A refusal
-        // here does not lose the edit the document line already sequenced; the text line simply
-        // falls behind, and the next keystroke's pre-reading guard keeps it from moving a
-        // character to the wrong place.
-        if let Some(edit) = text_edit {
-            for update in collab.texts.observe(&edit, text_pre.as_deref(), first) {
-                if collab.session.submit_crdt(wordcraft_collab_adapter::encode_text_update(&update)).is_err() {
-                    break;
-                }
-            }
+        // A text-line-only command's run patch is the diff's companion to the typed characters;
+        // its inverse would be a structured edit over text the structured line never received, so
+        // the step keeps only the text edit's inverse.
+        if !(text_line_only && matches!(edit, Edit::SetFormat { .. })) {
+            inverses.push(inverse);
         }
-        inverses.push(inverse);
     }
-    // A submit syncs up to its own sequence number, so more deliveries than this command's own
-    // edits mean a peer wrote in between: this keystroke starts a step of its own.
-    let peer_edit = collab.session.version() > version_before.saturating_add(submitted);
+    if text_line_only {
+        collab.session.doc = after.clone();
+        collab.session.ids = ids_after.clone();
+    }
+    // Carry this command's character change onto the lock-free text line and into the room. A
+    // refusal here does not lose a document edit the structured line already sequenced.
+    let updates = collab.texts.reconcile(before, &ids_before, &after, &ids_after);
+    let _ = collab.publish_text(updates);
+    // Take the room's structured tail first, then its text line: a peer's typing arrives only
+    // there, and a projection change means somebody else wrote in between, so this keystroke
+    // starts a step of its own.
+    let _ = collab.session.sync();
+    let projected = collab.sync_texts().unwrap_or(0);
+    let peer_edit = collab.session.version() > version_before.saturating_add(submitted) || projected > 0;
     collab.record_own(inverses, typing, join && !peer_edit, now_ms);
     app.session.doc = collab.session.doc.clone();
     app.session.touch();
@@ -498,40 +532,37 @@ pub fn is_live(app: &WordApp) -> bool {
     app.collab.as_ref().is_some_and(|collab| collab.document == app.session.document_id())
 }
 
-/// The edit that takes `edit` back, for this peer's undo stack: applying it to a copy keeps it.
-fn inverse_of(session: &DocSession, edit: &Edit) -> Result<Edit, String> {
-    let mut doc = session.doc.clone();
-    let mut ids = session.ids.clone();
-    apply(&mut doc, &mut ids, edit).map(|effect| effect.inverse).map_err(|error| error.to_string())
-}
-
-/// The paragraph reading a text edit changes, before the command ran, so the text line can map its
-/// byte offsets. `None` for an edit that names no paragraph or a paragraph the map cannot address.
-fn text_reading(before: &Document, ids: &IdMap, edit: &Edit) -> Option<String> {
-    let block = match edit {
-        Edit::InsertText { block, .. } | Edit::DeleteRange { block, .. } | Edit::InsertFragment { block, .. } => *block,
-        _ => return None,
-    };
-    let story = ids.story(block)?;
-    let path = ids.path(block)?;
-    before.para(story, &Path(path.to_vec())).map(|para| para.text.clone())
-}
-
-/// The text-bearing edits the bridge follows. A structural edit is left to the document line.
-fn clone_text_edit(edit: &Edit) -> Option<Edit> {
+/// Whether `edit` authors only characters in a paragraph, so the text line is its only author.
+fn is_text_line_edit(edit: &Edit) -> bool {
     match edit {
-        Edit::InsertText { .. } | Edit::DeleteRange { .. } | Edit::InsertFragment { .. } | Edit::InsertParagraph { .. } => Some(edit.clone()),
-        _ => None,
+        Edit::InsertText { text, .. } => !text.contains('\u{FFFC}'),
+        Edit::DeleteRange { .. } => true,
+        _ => false,
     }
 }
 
-/// The paragraph a text-bearing edit changes, so the bridge verifies each block once per command.
-fn text_edit_block(edit: &Edit) -> Option<BlockId> {
-    match edit {
-        Edit::InsertText { block, .. } | Edit::DeleteRange { block, .. } | Edit::InsertFragment { block, .. } => Some(*block),
-        Edit::InsertParagraph { id, .. } => Some(*id),
-        _ => None,
+/// Whether the whole diff of a command is plain paragraph text: typing or deleting characters,
+/// possibly with the run patch the diff adds beside them. Such a command goes to the text line
+/// only; a structural, object-carrying or formatting-only command stays on the structured line.
+fn is_text_line_diff(edits: &[Edit]) -> bool {
+    let mut blocks: BTreeSet<BlockId> = BTreeSet::new();
+    for edit in edits {
+        match edit {
+            Edit::InsertText { block, text, .. } if !text.contains('\u{FFFC}') => {
+                blocks.insert(*block);
+            }
+            Edit::DeleteRange { block, .. } => {
+                blocks.insert(*block);
+            }
+            Edit::SetFormat { .. } => {}
+            _ => return false,
+        }
     }
+    !blocks.is_empty()
+        && edits.iter().all(|edit| match edit {
+            Edit::SetFormat { block, .. } => blocks.contains(block),
+            _ => true,
+        })
 }
 
 /// Commands that belong to this window or the cabinet, never to a room.
@@ -1324,7 +1355,8 @@ mod tests {
         assert_eq!(bob.collab.as_ref().and_then(|collab| collab.text_of(block)).as_deref(), Some("Hello"), "both windows seed the same text");
 
         alice.run("text.insert", serde_json::json!({"text": "Hi "})).expect("alice types at the start");
-        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "Hi Hello\nworld", "the document line carried the edit");
+        assert_eq!(alice.session.doc.plain_text(StoryRef::Body), "Hi Hello\nworld", "the document shows the typed text");
+        assert_eq!(alice.collab.as_ref().map(|collab| collab.session().version()), Some(0), "a typed character is authored on the text line only");
         assert_eq!(
             alice.collab.as_ref().and_then(|collab| collab.text_of(block)).as_deref(),
             Some("Hi Hello"),

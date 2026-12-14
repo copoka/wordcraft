@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use craft_live::{DocumentId, ElementId, ReplicaId, Role as LiveRole, TextId, TextOp, Texts};
+use wordcraft_collab_adapter::edit::apply;
 use wordcraft_collab_adapter::seam::{Cursor, RefusalCode, Role, Session};
 use wordcraft_collab_adapter::{DocSession, Edit, TextBridge, TextStore, TextUpdate, decode_text_update, encode_text_update};
 use wordcraft_collab_cabinet::CabinetSession;
@@ -238,6 +239,62 @@ fn a_windows_text_operations_cross_the_cabinet_text_line() {
     assert_eq!(alice.text(), bob.text(), "the document converged");
     assert_eq!(alice_texts.text(block).as_deref(), Some("hello world!"));
     assert_eq!(alice_texts.text(block), bob_texts.text(block), "the text replicas converged");
+    stop(&state, addr, handle);
+}
+
+/// Type `edit` on the local document and author its characters on the text line only: the
+/// structured line carries no edit for it.
+fn author_text(session: &mut DocSession, bridge: &mut TextBridge, edit: &Edit) {
+    let before = session.doc.clone();
+    let ids_before = session.ids.clone();
+    let mut after = before.clone();
+    let mut ids_after = ids_before.clone();
+    apply(&mut after, &mut ids_after, edit).expect("the change applies locally");
+    session.doc = after;
+    session.ids = ids_after;
+    let updates = bridge.reconcile(&before, &ids_before, &session.doc, &session.ids);
+    assert!(!updates.is_empty(), "a typed change authors characters on the text line");
+    for update in updates {
+        session.submit_crdt(encode_text_update(&update)).expect("the characters reach the text line");
+    }
+}
+
+/// Take the room's tail: every new command and every new text operation, the text opening and
+/// being projected into the document.
+fn take_room(session: &mut DocSession, bridge: &mut TextBridge) {
+    session.sync().expect("the edit tail is taken");
+    for delivery in session.sync_crdt().expect("the text tail is taken") {
+        let update = decode_text_update(&delivery.update).expect("the entry is a text operation");
+        bridge.merge(&update);
+    }
+    bridge.project(&mut session.doc, &mut session.ids).expect("the text line reaches the document");
+}
+
+#[test]
+fn two_cabinets_typing_concurrently_converge_on_the_text_line() {
+    let (state, addr, handle) = start(temp_dir());
+    let base = document("hello");
+    let mut alice = attach(addr, "alice", LiveRole::Edit, Role::Editor, &base);
+    let mut bob = attach(addr, "bob", LiveRole::Edit, Role::Editor, &base);
+    let block = alice.ids.id_at(0).expect("the paragraph");
+    let document = DocumentId::new(DOC);
+    let mut alice_texts = TextBridge::seed(document.clone(), alice.ids.replica(), &base);
+    let mut bob_texts = TextBridge::seed(document, bob.ids.replica(), &base);
+
+    // Both type into the same paragraph without seeing each other's keystroke. Neither authors a
+    // structured edit: the characters travel only on the text line.
+    author_text(&mut alice, &mut alice_texts, &Edit::InsertText { block, at: 0, text: "A".into() });
+    author_text(&mut bob, &mut bob_texts, &Edit::InsertText { block, at: 5, text: "B".into() });
+    assert_eq!(alice.version(), 0, "a typed character is not a structured edit");
+    assert_eq!(bob.version(), 0, "and it takes no scope");
+    assert_eq!(state.room(DOC).expect("room lookup").map(|room| room.sequence()), Some(2), "the room journaled two text entries");
+
+    take_room(&mut alice, &mut alice_texts);
+    take_room(&mut bob, &mut bob_texts);
+    assert_eq!(alice.text(), "AhelloB", "both concurrent characters survived the merge");
+    assert_eq!(alice.text(), bob.text(), "the two documents converged");
+    assert_eq!(alice_texts.text(block).as_deref(), Some("AhelloB"), "the text replicas read the merged paragraph");
+    assert_eq!(alice_texts.text(block), bob_texts.text(block));
     stop(&state, addr, handle);
 }
 

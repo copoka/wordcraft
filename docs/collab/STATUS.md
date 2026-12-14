@@ -938,3 +938,33 @@ mergeable; new `origin/main` drift keeps merge → host gate → fork push.
 (2) Wire the window's `Texts` replica to `DocSession`, so the cabinet room carries text operations
 from the app, not only in tests. (3) Keep the three PRs mergeable; new `origin/main` drift keeps
 merge → host gate → fork push.
+
+### 5.114 TLS in front of the room; the window's presence crosses that link (2026-12-14, 08:56Z)
+
+- **What moved.** Increment 19 (`cb7be22b5`). The listener terminates TLS itself
+  (`crates/collab-server/src/tls.rs`): `Config::tls`/`TlsFiles` from
+  `COLLAB_TLS_CERT`/`COLLAB_TLS_KEY` (one without the other is an error), a rustls configuration
+  with the `ring` provider, every accepted socket wrapped before its first byte — `/healthz`,
+  `/metrics` and `/ws` on one port, a failed handshake closed before any frame is read.
+- **One handler.** The connection code took one `Stream` (plain or rustls) with its own timeout
+  accessor: the head reader, the upgrade and the WebSocket loop are the same code over both.
+- **The cabinet's trust.** `crates/collab-client/src/tls.rs`: `Tls::trusting_pem` builds the root
+  store, `Endpoint::with_tls` attaches it, `Link::dial` verifies the certificate for the endpoint's
+  own address, with no plaintext fall-back. TLS is native-only (wasm32 has no compiler for ring), so
+  the dependency is gated by target; PEM parsing is shared in `wordcraft-collab-wire::pem`.
+- **Cases.** Three in `tests/cabinet/tls.rs` over a real socket and handshake, on our own test pair
+  (CA and leaf, `127.0.0.1`/`localhost` SANs): two windows converge through the same `DocSession` a
+  window attaches — the edit crosses TLS into the journal, the late join reads the snapshot, the
+  other window's caret reaches the panel through the same socket and both are listed; an expired
+  ticket refuses to dial and the refreshed one reconnects from the replica's version; a plain dial
+  reaches no room while the verified dial joins at 0. Thirteen cabinet cases total.
+- **Drift.** `origin/main` `bfbea1d97` (20 commits) merged as `698bedc65`; `.github` keeps this
+  branch's state, so the merge adds no workflow file.
+- **Checks** (host `agents`, env as §5.109). `cargo xtask ci` 9/9: 7469 run, 7469 passed, 8 skipped;
+  fmt, clippy and the wasm list green on the way. `.github` untouched; pin `83724dbd`.
+- **PRs and artifact.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; `docs/collab/adapter-increment.md` (increment 19) is the record.
+
+**Next.** (1) Wire the window's `Texts` replica to `DocSession`, so the room carries text operations
+from the app. (2) Carry the cabinet's commit callback and lease over the wire. (3) Keep the three PRs
+mergeable; new `origin/main` drift keeps merge → host gate → fork push.

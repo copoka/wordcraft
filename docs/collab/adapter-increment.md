@@ -822,3 +822,42 @@ isolated rerun passed in 2.4 s and the full rerun was green); `.github` untouche
 (2) Wire the window's `Texts` replica to `DocSession` so the cabinet room carries text operations,
 not only the edit line. (3) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live` only when
 a `#8139`/`#8201` merge moves the head.
+
+## The nineteenth increment: TLS in front of the room, and the window's presence over it (2026-12-14)
+
+The listener terminates TLS itself. `crates/collab-server/src/tls.rs` reads the certificate chain
+and the PKCS#8 key a deployment names (`Config::tls`, `COLLAB_TLS_CERT`/`COLLAB_TLS_KEY`; one without
+the other is a configuration error), builds a rustls server configuration with the `ring` provider
+and wraps every accepted socket before a byte of HTTP is read. There is one port: `/healthz`,
+`/metrics` and `/ws` answer over the same TLS layer, and a failed handshake closes the socket before
+the join frame is parsed, so an unauthenticated peer never reaches a room. The connection handler
+became one `Stream` — a plain socket or a rustls stream — with its own timeout accessor, so the head
+reader, the upgrade and the WebSocket loop are the same code over both.
+
+The cabinet's half, `crates/collab-client/src/tls.rs`, is what the window trusts: `Tls::trusting_pem`
+builds a root store from the deployment's CA, `Endpoint::with_tls` attaches it and `Link::dial`
+verifies the listener's certificate for the endpoint's own address (an IP SAN for a numeric host, a
+DNS name otherwise). There is no fall-back: an endpoint with TLS that cannot verify its listener is a
+`ClientError::Link`, and an endpoint without it stays plain, which is what a loopback room behind a
+terminating proxy needs. PEM reading is shared in `wordcraft-collab-wire::pem`, so both halves parse
+the same bytes.
+
+The cases are in `crates/collab-server/tests/cabinet/tls.rs`, over a real socket and a real
+handshake, with our own test certificate (a century long, `127.0.0.1` and `localhost` in its SANs):
+
+- two windows converge through the same `DocSession` a window attaches: an edit crosses TLS into the
+  journal, a late join reads the snapshot, and the other window's caret reaches the panel over the
+  socket that carried the edit, both windows listed;
+- a ticket the window holds expires, refuses to dial, and the refreshed ticket minus the expired one
+  reconnects from the version the replica applied; the peer's next edit arrives after the reconnect;
+- a plain dial does not reach a TLS room — no upgrade, no room opened — while the same ticket under
+  the tested roots joins at sequence 0, so the refusal was TLS's, not the ticket's.
+
+Gate: `cargo xtask ci` 9/9 on host `agents` (7469 run, 7469 passed, 8 skipped; the clippy, fmt and
+wasm steps ran green on the way); `.github` untouched; the `craft-live` pin stays `83724dbd`.
+
+**Next.** (1) Wire the window's `Texts` replica to `DocSession` so the cabinet room carries text
+operations from the app, not only from tests. (2) Carry the cabinet's commit callback and the
+document lease over the wire: the listener holds neither, so a room refuses `commit` as
+`Unavailable` and reports no lease. (3) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin
+`craft-live` only when a `#8139`/`#8201` merge moves the head.

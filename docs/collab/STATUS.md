@@ -994,3 +994,27 @@ mergeable; new `origin/main` drift keeps merge → host gate → fork push.
 **Next.** (1) Wire the window's `Texts` replica to `DocSession`, so the room carries text operations
 from the app. (2) Carry the cabinet's commit callback and lease over the wire. (3) Keep the three PRs
 mergeable; new `origin/main` drift keeps merge → host gate → fork push.
+
+### 5.116 The integration branch absorbs `origin/main` 6b25228a1 (2026-12-14, 10:5xZ)
+
+- **Drift merged.** `origin/main` `6b25228a1` (21 commits from the merge base `bf24d5e76`)
+  merged into `collab/integration` as `caf6b9627`. The range is content, not collab: a
+  first-page header box takes its size from the section that shows it (textbox `chain_sizes`,
+  #9786 review), fonts drop fallback misses from an older catalog scan, validate flushes
+  XML-MALFORMED findings in severity order within a bounded queue (+ the two reachable-error
+  tie), CMYK JPEG pictures stay inside the decode budget, mail merge reads unquoted comparison
+  values (M9.condition), the CLI `strict` reports, and the export-folder notes move under File
+  Export. No `.github/workflows/*` and no collab crate is touched, so the fork push stays
+  allowed and the pin stays `83724dbd`.
+- **Conflicts.** None: `Cargo.lock` and `crates/ui-egui/src/app/commands.rs` auto-merged; the
+  merge adds one lock entry for the CLI (`wordcraft-validate` sibling dependency).
+- **Checks** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9: fmt, clippy, test (7496 run, 7496 passed,
+  8 skipped — 13 more than §5.115, the range's own cases), i18n-report, language, doctest,
+  assets, layers (24 crates) and the wasm list (18 crates, 11 test crates).
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; this drift is truth-only.
+
+**Next.** (1) Wire the window's `Texts` replica to `DocSession`, so the room carries text operations
+from the app. (2) Carry the cabinet's commit callback and lease over the wire. (3) Keep the three PRs
+mergeable; new `origin/main` drift keeps merge → host gate → fork push.

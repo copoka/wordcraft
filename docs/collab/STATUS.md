@@ -968,3 +968,29 @@ merge → host gate → fork push.
 **Next.** (1) Wire the window's `Texts` replica to `DocSession`, so the room carries text operations
 from the app. (2) Carry the cabinet's commit callback and lease over the wire. (3) Keep the three PRs
 mergeable; new `origin/main` drift keeps merge → host gate → fork push.
+
+### 5.115 The integration branch absorbs `origin/main` bf24d5e76 (2026-12-14, 09:3xZ)
+
+- **Drift merged.** `origin/main` `bf24d5e76` (18 commits from the merge base `bfbea1d970`) merged into
+  `collab/integration` as `c5171127f`. The range is content, not collab: format parity (plain text
+  keeps page breaks on their own line, writes them as form feeds and column breaks as U+000E), PDF
+  tagging (margin line numbers, footnote continuation notices, line-number notes kept apart), the CLI
+  `listed_text` fix, file-permission and save-permission handling (checks a write entry by file
+  identity, skips unchanged permissions), host automation roots, and the Comments pane (Go to on
+  replies, reply chains, outline the picked comment's text). No `.github/workflows/*` and no collab
+  crate is touched, so the fork push stays allowed and the pin stays `83724dbd`.
+- **One conflict.** `crates/ui-egui/src/canvas/comment_mark.rs`: `origin/main` refactored the review
+  anchor into `span`/`anchor`/`go_to_anchor` returning `Option`, while this branch had only dropped a
+  `&` from `is_start` for stable clippy. Resolved to the upstream structure (`span` returns `None`)
+  with the branch's lint fix kept (`is_some_and(is_start)`, `para_at(&native)`); the closure is `Copy`,
+  so it is still used by the `find_map` path.
+- **Checks** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9: 7483 run, 7483 passed, 8 skipped (the 18 commits
+  add 14 tests over inc19's 7469); fmt, clippy, doctest, assets, layers (24 crates) and the wasm list
+  green.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay open/mergeable,
+  heads untouched; this drift is truth-only.
+
+**Next.** (1) Wire the window's `Texts` replica to `DocSession`, so the room carries text operations
+from the app. (2) Carry the cabinet's commit callback and lease over the wire. (3) Keep the three PRs
+mergeable; new `origin/main` drift keeps merge → host gate → fork push.

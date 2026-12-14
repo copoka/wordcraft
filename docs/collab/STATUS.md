@@ -1263,3 +1263,29 @@ file by reference if the cabinet's limit moves.
 fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
 (3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
 by reference if the cabinet's limit moves.
+
+### 5.126 `origin/main` `1c000bd2d` merged (2026-12-14, 22:1xZ)
+
+- **What moved.** Merge `origin/main` `1c000bd2d` (#10523/#10521/#10501/#10497/#10493,
+  +14 commits after `76f294bc1`, includes the queued target `31fa5bd60`, 13 files +429/-41)
+  into `collab/integration` as `b9c37e13d` (parents `08285d8a1` + `1c000bd2d`, `--no-ff`,
+  no conflicts). The stream is compare CJK auto-switch and the field-code `level` dialog,
+  ODF fractional picture heights and `file_access` guards, layout shaded-paragraph bands and
+  a page-anchored frame with x and no y, plus two progress docs. `.github` tree, the
+  `83724dbd` craft-live pin and `Cargo.lock` are byte-identical before and after;
+  `origin/main` is an ancestor (behind 0).
+- **Gate** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `b9c37e13d`: fmt, clippy, test
+  (7566 run, 7566 passed, 8 skipped — 8 more than §5.125), i18n-report, language, doctest,
+  assets, layers and wasm green (`.craft/artifacts/20261214/wordcraft-gate-main-1c000bd2d.log`).
+- **Push.** FF `08285d8a1 → b9c37e13d` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `origin/main` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261214/wordcraft-main-drift-1c000bd2d-20261214.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
+(3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
+by reference if the cabinet's limit moves.

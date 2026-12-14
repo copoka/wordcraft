@@ -25,6 +25,9 @@ pub use wordcraft_collab_wire::{auth, frame};
 pub mod health;
 pub mod server;
 pub mod store;
+pub mod tls;
+
+pub use tls::TlsFiles;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -56,13 +59,17 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub max_rooms: usize,
     pub max_peers: usize,
+    /// The certificate and key the port presents. `None` is a plain listener, as on a loopback
+    /// socket behind a terminating proxy; `Some` refuses a handshake the certificate cannot serve.
+    pub tls: Option<TlsFiles>,
 }
 
 impl Config {
     /// The environment `wordcraft-collab-server` reads.
     ///
     /// `COLLAB_BIND` (default `127.0.0.1:8087`), `COLLAB_JWT_SECRET` (HS256, required),
-    /// `COLLAB_DATA_DIR` (default `collab-data`), `COLLAB_MAX_ROOMS`, `COLLAB_MAX_PEERS`.
+    /// `COLLAB_DATA_DIR` (default `collab-data`), `COLLAB_MAX_ROOMS`, `COLLAB_MAX_PEERS`, and the
+    /// pair `COLLAB_TLS_CERT`/`COLLAB_TLS_KEY` (PEM) when the port itself terminates TLS.
     pub fn from_env() -> Result<Config, String> {
         let bind = std::env::var("COLLAB_BIND").unwrap_or_else(|_| "127.0.0.1:8087".to_owned());
         let secret = std::env::var("COLLAB_JWT_SECRET").map_err(|_| "set COLLAB_JWT_SECRET (HS256)".to_owned())?;
@@ -72,7 +79,21 @@ impl Config {
         let data_dir = std::env::var("COLLAB_DATA_DIR").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("collab-data"));
         let max_rooms = env_usize("COLLAB_MAX_ROOMS", DEFAULT_MAX_ROOMS)?;
         let max_peers = env_usize("COLLAB_MAX_PEERS", DEFAULT_MAX_PEERS)?;
-        Ok(Config { bind, jwt_secret: secret.into_bytes(), data_dir, max_rooms: max_rooms.max(1), max_peers: max_peers.max(1) })
+        let tls = tls_from_env()?;
+        Ok(Config { bind, jwt_secret: secret.into_bytes(), data_dir, max_rooms: max_rooms.max(1), max_peers: max_peers.max(1), tls })
+    }
+}
+
+/// The certificate and key of a TLS port: both, or neither. One without the other is a deployment
+/// mistake, and a listener that guessed would serve the wrong thing.
+fn tls_from_env() -> Result<Option<TlsFiles>, String> {
+    let cert = std::env::var("COLLAB_TLS_CERT").ok().filter(|value| !value.is_empty());
+    let key = std::env::var("COLLAB_TLS_KEY").ok().filter(|value| !value.is_empty());
+    match (cert, key) {
+        (None, None) => Ok(None),
+        (Some(cert), Some(key)) => Ok(Some(TlsFiles { cert: PathBuf::from(cert), key: PathBuf::from(key) })),
+        (Some(_), None) => Err("COLLAB_TLS_CERT is set and COLLAB_TLS_KEY is not".to_owned()),
+        (None, Some(_)) => Err("COLLAB_TLS_KEY is set and COLLAB_TLS_CERT is not".to_owned()),
     }
 }
 

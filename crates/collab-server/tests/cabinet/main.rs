@@ -16,9 +16,10 @@ use craft_live::{Body, Role, Scope};
 use wordcraft_collab_client::{ClientError, Endpoint, Ticket, WireBody, now_secs};
 use wordcraft_collab_server::auth::{self, Claims};
 use wordcraft_collab_server::server;
-use wordcraft_collab_server::{AppState, Config};
+use wordcraft_collab_server::{AppState, Config, TlsFiles};
 
 mod seam;
+mod tls;
 
 const SECRET: &[u8] = b"cabinet-test-secret";
 const DOC: &str = "cabinet-doc";
@@ -32,9 +33,24 @@ fn temp_dir() -> PathBuf {
 }
 
 fn start(dir: PathBuf) -> (Arc<AppState>, SocketAddr, thread::JoinHandle<()>) {
+    start_with(dir, None)
+}
+
+/// The certificate and key the TLS cases' listener presents: our own test pair, valid for a
+/// century, with `127.0.0.1` and `localhost` in its SANs.
+fn fixtures() -> TlsFiles {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/cabinet/tls");
+    TlsFiles { cert: dir.join("room.pem"), key: dir.join("room-key.pem") }
+}
+
+fn start_tls(dir: PathBuf) -> (Arc<AppState>, SocketAddr, thread::JoinHandle<()>) {
+    start_with(dir, Some(fixtures()))
+}
+
+fn start_with(dir: PathBuf, tls: Option<TlsFiles>) -> (Arc<AppState>, SocketAddr, thread::JoinHandle<()>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr");
-    let config = Config { bind: "127.0.0.1:0".to_owned(), jwt_secret: SECRET.to_vec(), data_dir: dir, max_rooms: 8, max_peers: 8 };
+    let config = Config { bind: "127.0.0.1:0".to_owned(), jwt_secret: SECRET.to_vec(), data_dir: dir, max_rooms: 8, max_peers: 8, tls };
     let state = Arc::new(AppState::new(config));
     let serving = Arc::clone(&state);
     let handle = thread::spawn(move || server::serve(serving, listener).expect("serve"));

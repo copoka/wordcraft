@@ -27,7 +27,7 @@ fn temp_dir() -> PathBuf {
 }
 
 fn config(dir: PathBuf) -> Config {
-    Config { bind: "127.0.0.1:0".to_owned(), jwt_secret: SECRET.to_vec(), data_dir: dir, max_rooms: 8, max_peers: 8 }
+    Config { bind: "127.0.0.1:0".to_owned(), jwt_secret: SECRET.to_vec(), data_dir: dir, max_rooms: 8, max_peers: 8, tls: None }
 }
 
 fn start(dir: PathBuf) -> (Arc<AppState>, SocketAddr, thread::JoinHandle<()>) {

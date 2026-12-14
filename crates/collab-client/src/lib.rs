@@ -26,8 +26,9 @@
 //! so the two halves cannot drift; the headless case drives the real listener over a real socket.
 //!
 //! The link is native: it dials `std::net`. The web path has its own host bridge
-//! (`docs/collab/host-bridge.md`) and does not use this crate. TLS and the cabinet's commit/lease
-//! callback stay outside this slice (the listener serves plain RFC 6455 for now).
+//! (`docs/collab/host-bridge.md`) and does not use this crate. [`Tls`] puts the same frames under a
+//! verified TLS layer (`Endpoint::with_tls`); the cabinet's commit/lease callback stays outside
+//! this slice.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
@@ -36,9 +37,11 @@ mod client;
 mod endpoint;
 mod journal;
 mod link;
+mod tls;
 
 pub use client::{Client, ClientError, QUIET};
 pub use endpoint::{Endpoint, Ticket, now_secs};
 pub use journal::{Gap, Journal};
 pub use link::Link;
+pub use tls::Tls;
 pub use wordcraft_collab_wire::frame::{EntryView, LockView, PeerView, PresenceView, Resume, ServerMsg, WireBody};

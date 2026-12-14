@@ -13,6 +13,7 @@ use wordcraft_collab_wire::frame::{ClientMsg, Resume, ServerMsg};
 
 use crate::client::{Client, ClientError};
 use crate::link::{DIAL_TIMEOUT, Link};
+use crate::tls::Tls;
 
 /// How long the room's answer to the join may take.
 const JOIN_WAIT: Duration = Duration::from_secs(10);
@@ -55,16 +56,31 @@ impl fmt::Debug for Ticket {
 }
 
 /// The room of one document, at one listener, under the ticket the cabinet holds for it.
+///
+/// A plain endpoint dials a plain socket; [`Endpoint::with_tls`] adds the trust anchors a TLS
+/// listener's certificate is verified against, and every dial from then on uses them.
 #[derive(Clone, Debug)]
 pub struct Endpoint {
     addr: SocketAddr,
     document: String,
     ticket: Ticket,
+    tls: Option<Tls>,
 }
 
 impl Endpoint {
     pub fn new(addr: SocketAddr, document: impl Into<String>, ticket: Ticket) -> Endpoint {
-        Endpoint { addr, document: document.into(), ticket }
+        Endpoint { addr, document: document.into(), ticket, tls: None }
+    }
+
+    /// Verify the listener against `tls`; a dial under it never falls back to plaintext.
+    pub fn with_tls(mut self, tls: Tls) -> Endpoint {
+        self.tls = Some(tls);
+        self
+    }
+
+    /// The trust anchors this endpoint dials under, if any.
+    pub fn tls(&self) -> Option<&Tls> {
+        self.tls.as_ref()
     }
 
     pub fn addr(&self) -> SocketAddr {
@@ -106,7 +122,7 @@ impl Endpoint {
         if !self.ticket.accepts(now_secs()) {
             return Err(ClientError::Expired);
         }
-        let mut link = Link::dial(self.addr, DIAL_TIMEOUT)?;
+        let mut link = Link::dial(self.addr, DIAL_TIMEOUT, self.tls.as_ref())?;
         link.send(&ClientMsg::Join { token: self.ticket.token().to_owned(), display: display.to_owned(), resume })?;
         match link.next(JOIN_WAIT)? {
             Some(joined @ ServerMsg::Joined { .. }) => Client::opened(self, display, link, joined),

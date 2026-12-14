@@ -135,6 +135,9 @@ hmac = "0.13"
 base64 = "0.23"
 getrandom = "0.3"
 zeroize = "1"
+# TLS in front of the room's listener and under the cabinet's link: the `ring` provider only, so a
+# build does not pull aws-lc-rs's C toolchain; the version is the one already in the lock (via ureq).
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 # Unix open flags (O_NONBLOCK for the engine's checked file reads, #3666); already in the lock as a
 # dependency of other crates.
 libc = "0.2"

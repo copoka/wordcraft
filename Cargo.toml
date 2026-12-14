@@ -47,6 +47,11 @@ wordcraft-zotero = { path = "crates/zotero" }
 wordcraft-control-key = { path = "crates/control-key" }
 wordcraft-ui-egui = { path = "crates/ui-egui" }
 wordcraft-collab-adapter = { path = "crates/collab-adapter" }
+# RFC-0020's live-session contracts and their durable relay. Not merged into storytold/craft-libs yet
+# (#8139 + stacked #8201), so this is the ADR-0016 §3 fork pin at the union head; re-pin to the merge
+# commits in its own change. The adapter and the server share one revision.
+craft-live = { git = "https://github.com/copoka/craft-libs", rev = "83724dbd82aaa851b807a96b477b43b33e072052", version = "0.1.0" }
+craft-live-relay = { git = "https://github.com/copoka/craft-libs", rev = "83724dbd82aaa851b807a96b477b43b33e072052", version = "0.1.0" }
 wordcraft-validate = { path = "crates/validate" }
 craft-codepage = { git = "https://github.com/storytold/craft-libs", rev = "823197fcff9ec689f6e09abca9d6976f64f06f84", version = "=0.1.0" }
 craft = { git = "https://github.com/storytold/craft-libs", rev = "823197fcff9ec689f6e09abca9d6976f64f06f84", version = "=0.1.0", default-features = false }

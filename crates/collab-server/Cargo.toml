@@ -1,0 +1,26 @@
+[package]
+name = "wordcraft-collab-server"
+description = "WordCraft live room over a network listener: the shared relay, a durable journal and the WebSocket/JWT transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "wordcraft-collab-server"
+path = "src/main.rs"
+
+[dependencies]
+craft-live = { workspace = true }
+craft-live-relay = { workspace = true }
+base64 = { workspace = true }
+hmac = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

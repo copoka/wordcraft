@@ -1723,6 +1723,14 @@ version = "0.1.0"
 source = "git+https://github.com/copoka/craft-libs?rev=83724dbd82aaa851b807a96b477b43b33e072052#83724dbd82aaa851b807a96b477b43b33e072052"
 
 [[package]]
+name = "craft-live-relay"
+version = "0.1.0"
+source = "git+https://github.com/copoka/craft-libs?rev=83724dbd82aaa851b807a96b477b43b33e072052#83724dbd82aaa851b807a96b477b43b33e072052"
+dependencies = [
+ "craft-live",
+]
+
+[[package]]
 name = "craft-markdown"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=823197fcff9ec689f6e09abca9d6976f64f06f84#823197fcff9ec689f6e09abca9d6976f64f06f84"
@@ -8746,6 +8754,20 @@ dependencies = [
  "wordcraft-doc",
  "wordcraft-docx",
  "wordcraft-engine",
+]
+
+[[package]]
+name = "wordcraft-collab-server"
+version = "0.21.0"
+dependencies = [
+ "base64 0.23.1",
+ "craft-live",
+ "craft-live-relay",
+ "hmac 0.13.0",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.1",
 ]
 
 [[package]]

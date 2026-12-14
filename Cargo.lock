@@ -8757,12 +8757,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "wordcraft-collab-client"
+version = "0.21.0"
+dependencies = [
+ "base64 0.23.1",
+ "craft-live",
+ "getrandom 0.3.4",
+ "serde_json",
+ "wordcraft-collab-wire",
+]
+
+[[package]]
 name = "wordcraft-collab-server"
 version = "0.21.0"
 dependencies = [
  "base64 0.23.1",
  "craft-live",
  "craft-live-relay",
+ "hmac 0.13.0",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.1",
+ "wordcraft-collab-client",
+ "wordcraft-collab-wire",
+]
+
+[[package]]
+name = "wordcraft-collab-wire"
+version = "0.21.0"
+dependencies = [
+ "base64 0.23.1",
+ "craft-live",
  "hmac 0.13.0",
  "serde",
  "serde_json",

@@ -1239,3 +1239,27 @@ by reference if the cabinet's limit moves.
 fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
 (3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large
 file by reference if the cabinet's limit moves.
+
+### 5.125 `origin/main` `76f294bc1` merged (2026-12-14, 21:3xZ)
+
+- **What moved.** Merge `origin/main` `76f294bc1` (#4089, +21 commits, 14 files +328/-11) into
+  `collab/integration` as `e0e49bb9b` (parents `0dd35444d` + `76f294bc1`, `--no-ff`, no
+  conflicts). The stream is `#4089`: paragraph spacing in lines (`w:beforeLines`/`w:afterLines`)
+  in doc props/resolve, paragraph commands/styles, layout flow/paragraph/grid and tests, plus
+  `docs/layout-parity.md`. `.github` tree, the `83724dbd` craft-live pin and `Cargo.lock` are
+  byte-identical before and after; `origin/main` is an ancestor (behind 0).
+- **Gate** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `e0e49bb9b`: fmt, clippy, test (7558 run,
+  7558 passed, 8 skipped — 7 more than §5.124), i18n-report, language, doctest, assets, layers
+  and wasm green (`.craft/artifacts/20261214/wordcraft-gate-main-76f294bc1.log`).
+- **Push.** FF `0dd35444d → e0e49bb9b` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `origin/main` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261214/wordcraft-main-drift-76f294bc1-20261214.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
+(3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
+by reference if the cabinet's limit moves.

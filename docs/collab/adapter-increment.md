@@ -978,3 +978,32 @@ Gate: `cargo xtask ci` 9/9 on host `agents` (§5.119 records the run); `.github`
 **Next.** (1) Point the listener's `CommitSink` at the cabinet's HTTP callback and carry a large
 file by chunks or by reference. (2) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live`
 only when a `#8139`/`#8201` merge moves the head.
+
+## The twenty-third increment: the cabinet callback and a chunked commit (2026-12-14)
+
+The listener's commit sink was an injected trait with only an in-memory case behind it, and a
+`.docx` larger than one frame was refused `too_large` before it left the window. This increment
+points the sink at the cabinet's HTTP endpoint and lets a larger file cross the room in chunks.
+
+- **HTTP callback.** `HttpCabinetSink` is the listener's `CommitSink` over the cabinet's file-content
+  endpoint: `PUT {base}/{document}/content` with the `.docx` body, the docx content type and
+  `If-Match: {expected}` when the window holds an etag. `200`/`201` carries `{version, etag}`;
+  `409` maps to `Conflict`, `401`/`403` to `Unauthorized`, `413` to `TooLarge`, a `5xx` or an
+  unreachable callback to `Unavailable`, and other answers to `Refused`. `main` installs it from
+  `COLLAB_CABINET_URL`; without the variable `RefusingSink` still refuses every commit.
+- **Chunks.** `ClientMsg` gains `CommitBegin {expected, total}`, `CommitChunk {data}` and
+  `CommitEnd`. The client keeps the single `Commit` frame up to `MAX_COMMIT_FILE` and switches to
+  chunks for a larger file up to `MAX_COMMIT_TOTAL` (16 MiB), each chunk at most `MAX_COMMIT_CHUNK`
+  raw bytes. The listener assembles on the connection: role and total are checked at begin, a
+  chunk over the declared total drops the pending commit, a short assembly is refused `malformed`
+  at end, and only a whole file reaches the room's lease-checked commit and the sink.
+- **Cases.** A file larger than one frame commits in chunks into the store; the HTTP callback receives
+  the room's `.docx` and the second commit's `If-Match` etag; `409`/`401`/`503` map to the cabinet's
+  refusal codes with the window's copy on conflict.
+
+Gate: `cargo xtask ci` 9/9 on host `agents` (§5.120 records the run); `.github` untouched; the
+`craft-live` pin stays `83724dbd`.
+
+**Next.** (1) Wire the deployment's `COLLAB_CABINET_URL` in the cabinet runbook, or carry a large
+file by reference. (2) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live` only when a
+`#8139`/`#8201` merge moves the head.

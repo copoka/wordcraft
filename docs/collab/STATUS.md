@@ -1113,3 +1113,31 @@ mergeable; re-pin `craft-live` only when `#8139`/`#8201` moves the head.
 **Next.** (1) Point the listener's `CommitSink` at the cabinet's HTTP callback and carry a larger
 file by chunks. (2) Keep the three PRs mergeable; re-pin `craft-live` only when `#8139`/`#8201`
 moves the head.
+
+### 5.120 The listener commits to the cabinet's HTTP callback and carries a large file in chunks (2026-12-14, 18:0xZ)
+
+- **Increment 23.** `2af685be0`. `HttpCabinetSink` is the `CommitSink` over the cabinet's HTTP
+  endpoint: `PUT {base}/{document}/content` with the `.docx` body, docx content type and
+  `If-Match: {expected}` when an etag is held; `200`/`201` answers `{version, etag}`, `409`/
+  `401`/`403`/`413` and `5xx`/unreachable map to `Conflict`/`Unauthorized`/`TooLarge`/
+  `Unavailable`, other answers to `Refused`. `main` installs it from `COLLAB_CABINET_URL`.
+- **Chunked commit.** Up to `MAX_COMMIT_FILE` stays one `Commit` frame; a larger file up to
+  `MAX_COMMIT_TOTAL` (16 MiB) travels as `CommitBegin {expected, total}`, `CommitChunk {data}`
+  (≤ `MAX_COMMIT_CHUNK`) and `CommitEnd`. The listener assembles per connection: role and total
+  checked at begin, an over-total chunk cancels, a short assembly is refused `malformed`, and only
+  the whole file reaches the lease-checked commit and sink; a viewer is `read_only` at begin.
+- **Cases.** Three over the real listener: a file larger than one frame commits in chunks and the
+  store receives every byte in order; the callback receives the room's `.docx` at
+  `PUT /api/v1/files/cabinet-doc/content` without `If-Match` first and `If-Match: 2` next; `409`/
+  `401`/`503` map to `Conflict` (with the window's copy), `Unauthorized` and `Unavailable`.
+- **Checks** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `2af685be0`: fmt, clippy, test (7519 run,
+  7519 passed, 8 skipped — 3 more than §5.119), i18n-report, language, doctest, assets, layers and
+  wasm green. `.github` untouched; pin `83724dbd`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; this slice is truth-only.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate → fork
+push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head. (3) Point the deployment at
+`COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file by reference if the cabinet's
+limit moves.

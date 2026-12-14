@@ -1164,3 +1164,27 @@ limit moves.
 fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
 (3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
 by reference if the cabinet's limit moves.
+
+### 5.122 `origin/main` `54fa00eaf` merged (2026-12-14, 19:1xZ)
+
+- **What moved.** Merge `origin/main` `54fa00eaf` (#10349, +10 commits, 12 files +398/-34) into
+  `collab/integration` as `7fcc27c0a` (parents `13a871428` + `54fa00eaf`, `--no-ff`, no
+  conflicts). The stream touches engine session/documents/query/snapshot, ui-egui files/commands
+  and tests, and `apps/wordcraft-web/src/host.rs` only. `.github` tree, the `83724dbd` craft-live
+  pin and `Cargo.lock` are byte-identical before and after; `origin/main` is an ancestor
+  (behind 0).
+- **Gate** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `7fcc27c0a`: fmt, clippy, test (7536 run,
+  7536 passed, 8 skipped — 8 more than §5.121), i18n-report, language, doctest, assets, layers
+  and wasm green (`.craft/artifacts/20261214/wordcraft-gate-main-54fa00eaf.log`).
+- **Push.** FF `13a871428 → 7fcc27c0a` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `origin/main` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261214/wordcraft-main-drift-54fa00eaf-20261214.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
+(3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
+by reference if the cabinet's limit moves.

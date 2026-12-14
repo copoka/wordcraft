@@ -11,6 +11,7 @@
 use std::fmt;
 use std::time::Duration;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use craft_live::Body;
 use wordcraft_collab_wire::frame::{ClientMsg, EntryView, LockView, PeerView, PresenceView, ServerMsg, WireBody};
 
@@ -218,6 +219,12 @@ impl Client {
     /// Give a scope back, so another cabinet session may write in it.
     pub fn release(&mut self, scope: &str) -> Result<(), ClientError> {
         self.send(&ClientMsg::Release { scope: scope.to_owned() })
+    }
+
+    /// Publish one opaque presence record under `kind`. The listener keeps the latest payload per
+    /// peer and kind and hands it to a later join; it is never journalled.
+    pub fn publish(&mut self, kind: &str, payload: Vec<u8>) -> Result<(), ClientError> {
+        self.send(&ClientMsg::Presence { kind: kind.to_owned(), payload: STANDARD.encode(payload) })
     }
 
     /// Submit one opaque body and answer the sequence the room gave it.

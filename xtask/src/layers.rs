@@ -50,6 +50,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("collab-adapter", Class::Layer(5)),
     ("collab-wire", Class::Layer(4)),
     ("collab-client", Class::Layer(5)),
+    ("collab-cabinet", Class::Layer(6)),
     ("ui-egui", Class::Layer(6)),
     ("testkit", Class::Testkit),
     // apps and tooling

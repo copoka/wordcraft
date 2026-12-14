@@ -33,7 +33,7 @@ pub const GENERATED_BASE: u32 = 1 << 24;
 pub const IDS_PER_REPLICA: u32 = 1 << 20;
 
 /// One node of the addressed document, named for as long as it exists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub struct BlockId(pub u32);
 
 impl std::fmt::Display for BlockId {

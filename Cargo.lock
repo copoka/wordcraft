@@ -8750,10 +8750,23 @@ version = "0.21.0"
 dependencies = [
  "craft-live",
  "craft-zip",
+ "serde",
  "serde_json",
  "wordcraft-doc",
  "wordcraft-docx",
  "wordcraft-engine",
+]
+
+[[package]]
+name = "wordcraft-collab-cabinet"
+version = "0.21.0"
+dependencies = [
+ "base64 0.23.1",
+ "craft-live",
+ "serde_json",
+ "wordcraft-collab-adapter",
+ "wordcraft-collab-client",
+ "wordcraft-collab-wire",
 ]
 
 [[package]]
@@ -8779,8 +8792,11 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.1",
+ "wordcraft-collab-adapter",
+ "wordcraft-collab-cabinet",
  "wordcraft-collab-client",
  "wordcraft-collab-wire",
+ "wordcraft-doc",
 ]
 
 [[package]]

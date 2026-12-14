@@ -1,0 +1,20 @@
+[package]
+name = "wordcraft-collab-cabinet"
+description = "The WordCraft adapter's seam over the cabinet link: Edit on the wire, the room's lock table and presence"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+craft-live = { workspace = true }
+wordcraft-collab-adapter = { workspace = true }
+wordcraft-collab-client = { workspace = true }
+wordcraft-collab-wire = { workspace = true }
+base64 = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

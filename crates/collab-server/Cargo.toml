@@ -24,7 +24,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+wordcraft-collab-adapter = { workspace = true }
+wordcraft-collab-cabinet = { workspace = true }
 wordcraft-collab-client = { workspace = true }
+wordcraft-doc = { workspace = true }
 
 [lints]
 workspace = true

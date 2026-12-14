@@ -14,9 +14,9 @@
 //!   id and a replica). A [`DocSession`] is a joined replica. This wrapper is therefore created
 //!   *after* the replica joined; `join` reports the session the replica already has.
 //! - The contract's `Body::Command` carries opaque bytes, while the adapter's payload is its own
-//!   [`Edit`]. No serialised form of [`Edit`] exists on this line, so the wrapper keeps the edit in
-//!   its own queue and sends a token as the body. The relay never reads the payload; a real backend
-//!   would carry the same token plus the app's encoding when the app gains one.
+//!   [`Edit`]. [`crate::encoding`] is that form on the wire; this wrapper runs over an in-process
+//!   relay, so it keeps the edit in its own queue and sends a token. The relay never reads the
+//!   payload; a transport-backed session decodes the same envelope on the far side.
 //! - The lock-free half is not opaque any more. A `Body::Crdt` is a [`crate::texts::TextUpdate`]:
 //!   the wrapper decodes it into a [`craft_live::TextOp`], merges it through its
 //!   [`crate::texts::TextStore`] (a `craft_live::Texts` replica), and only then asks the replica

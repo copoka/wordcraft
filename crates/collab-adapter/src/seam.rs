@@ -55,7 +55,7 @@ impl Role {
 ///
 /// The block is a session id ([`BlockId`]), so it stays with the node when another edit moves it,
 /// and the relay carries it opaquely. An offset is the byte offset the adapter's edits already use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Cursor {
     pub block: BlockId,
     /// UTF-8 byte offset in the block's stored text.
@@ -67,7 +67,7 @@ pub struct Cursor {
 /// Ephemeral and latest-wins: the whole value replaces the previous one from the same peer, is
 /// never journalled and never enters the document. The seam does not interpret it beyond the ids
 /// it already names; a word processor knows a paragraph, a spreadsheet a cell.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Presence {
     /// The block the peer is in, when the session knows only that much.
     pub at: Option<BlockId>,

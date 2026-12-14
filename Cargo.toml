@@ -49,6 +49,7 @@ wordcraft-ui-egui = { path = "crates/ui-egui" }
 wordcraft-collab-adapter = { path = "crates/collab-adapter" }
 wordcraft-collab-wire = { path = "crates/collab-wire" }
 wordcraft-collab-client = { path = "crates/collab-client" }
+wordcraft-collab-cabinet = { path = "crates/collab-cabinet" }
 # RFC-0020's live-session contracts and their durable relay. Not merged into storytold/craft-libs yet
 # (#8139 + stacked #8201), so this is the ADR-0016 §3 fork pin at the union head; re-pin to the merge
 # commits in its own change. The adapter and the server share one revision.

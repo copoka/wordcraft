@@ -65,6 +65,7 @@
 pub mod contract;
 pub mod diff;
 pub mod edit;
+pub mod encoding;
 pub mod ids;
 pub mod relay;
 pub mod seam;
@@ -73,6 +74,7 @@ pub mod texts;
 
 pub use contract::{ADAPTER_SCOPE, ContractSession, adapter_role, live_role};
 pub use edit::{CommentAnchor, CommentEntry, Edit, EditError, Effect, FormatPatch, Scope, TextFragment, apply};
+pub use encoding::{EDIT_SCOPE, ENVELOPE_VERSION, EncodingError, body_scope, decode_edit, encode_edit, scope_name, wire_scopes};
 pub use ids::{BlockId, IdMap};
 pub use relay::{MockCabinet, MockClient, MockRelay};
 pub use seam::{

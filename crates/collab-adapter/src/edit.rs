@@ -44,7 +44,7 @@ use wordcraft_doc::{
 use crate::ids::{BlockId, IdMap, block_node_paths, cell_paths, row_paths};
 
 /// What [`Edit::SetFormat`] changes in a paragraph. `None` leaves that part as it is.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FormatPatch {
     /// The paragraph's whole run list.
     pub runs: Option<Vec<Run>>,
@@ -57,7 +57,7 @@ pub struct FormatPatch {
 /// A copied span of one paragraph: its stored text, the runs that cover it and the inline objects
 /// that sit in it. A deletion's inverse carries this, so undo restores the formatting and the
 /// objects (a picture, a field, a note reference, a text box anchor) together with the characters.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextFragment {
     /// The paragraph's stored bytes, U+FFFC for each object.
     pub text: String,
@@ -76,7 +76,7 @@ pub struct TextFragment {
 /// placeholder taken out. That frame is stable across insertion and removal, so an inverse can put
 /// the same anchors back; `apply` adds or takes out the start's one placeholder when it reads the
 /// markers in the stored text.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CommentAnchor {
     pub block: BlockId,
     pub at: usize,
@@ -86,7 +86,7 @@ pub struct CommentAnchor {
 
 /// One comment in a thread being restored by [`Edit::InsertCommentThread`]: its id, its entry,
 /// its text story and the ids its nodes had when the thread was removed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CommentEntry {
     pub id: u32,
     pub comment: Comment,
@@ -96,7 +96,7 @@ pub struct CommentEntry {
 
 /// A part of the document that two commands may not share: the edits that name the same scope do
 /// not commute, so the relay orders them by refusing one built on a version behind the last writer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Scope {
     /// One paragraph's text and formatting: typing, deleting, formatting and a list edit on the
     /// same paragraph are ordered.
@@ -107,7 +107,7 @@ pub enum Scope {
 }
 
 /// One edit of the document's body.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Edit {
     /// Insert `text` into the paragraph at byte `at`.
     InsertText { block: BlockId, at: usize, text: String },

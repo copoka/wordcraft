@@ -18,6 +18,8 @@ use wordcraft_collab_server::auth::{self, Claims};
 use wordcraft_collab_server::server;
 use wordcraft_collab_server::{AppState, Config};
 
+mod seam;
+
 const SECRET: &[u8] = b"cabinet-test-secret";
 const DOC: &str = "cabinet-doc";
 const SCOPE: &str = "wordcraft:edit";

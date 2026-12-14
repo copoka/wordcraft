@@ -784,3 +784,31 @@ the cycle: merge → host gate → push to the fork. (2) Re-pin `craft-live` to 
 `#8139`/`#8201` merge commit in its own change (`all-repin-craft-libs-merge-20261212`,
 by 2026-12-19). (3) A formatting run or a paste still starts its own undo step; group
 it only if Word parity asks.
+### 5.109 `origin/main` `128fbb0b1` merged; truth is 76 coherent commits past it (2026-12-14, 02:0xZ)
+
+- **What moved.** Merge `origin/main` `128fbb0b1` (69 commits after `b7c6ca228`) into
+  `collab/integration`; the merge commit is `e7cc07658` (parents `b6fd723bc` + `128fbb0b1`).
+  The stream is the PRIMARY-selection clipboard series (#6473: new `apps/wordcraft/src/primary.rs`,
+  a per-window record in `ui-egui::system_clipboard`), paste spacing and keep-line-breaks
+  fixes (#6931, #6193), validate percent-encoded target matching (#10687), layout
+  atomic-field/Times twin line height (#8568), Modify Style paragraph tab and RTL (#5833),
+  compact equation tiles (#7455), Backstage keytips (#7739), compare token-run batching
+  (#5861) and a bounded JSON reader for crash-recovery snapshots (#10377).
+- **Conflict.** None: the incoming range touches no `.github/workflows/*` file, so the branch's
+  trimmed workflow state produced no conflict and the merge carries no workflow edit.
+  `docs/collab` and all `crates/collab-*` crates are byte-identical over the range; `apps/wordcraft`
+  gains `arboard` and a `cfg(unix)` `primary` module only. The pin `craft-live` stays `83724dbd`;
+  `Cargo.lock` changes one line (`+ "arboard"`).
+- **Gate** (host `agents`, env as §5.108, `umask 022`, `CARGO_INCREMENTAL=0`, `-j 4`).
+  Full `cargo xtask ci` 9/9: 7415 tests run, 7415 passed, 8 skipped
+  (`wordcraft-gate-main-128fbb0b1.log`). `.github` untouched.
+- **Push.** FF `b6fd723bc -> e7cc07658` (merge) plus this docs commit to `copoka/wordcraft` `collab/integration`.
+  `origin/main` `128fbb0b1` is now an ancestor of truth (behind 0).
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`) and `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; `merge-tree` of each head against `128fbb0b1` is clean (`rc=0`).
+- **Artifact.** `.craft/artifacts/20261214/wordcraft-main-drift-128fbb0b1-20261214.md`.
+
+**Next.** (1) Keep `#10743`/`#7747`/`#10081` mergeable; new `origin/main` drift keeps the
+cycle: merge → host gate → push to the fork. (2) Re-pin `craft-live` only if a `#8139`/`#8201`
+merge moves the head (`all-repin-craft-libs-merge-20261212`, by 2026-12-19). (3) A formatting
+run or a paste still starts its own undo step; group it only if Word parity asks.

@@ -9,9 +9,11 @@
 //! ticket.
 //!
 //! The room never parses a payload: a command, a `crdt.*` body and a frame cross it as opaque
-//! bytes, so the adapter's edits and the shared `Texts` journal keep their own encodings. A commit,
-//! a lease and the cabinet callback stay on the seam (`wordcraft-collab-adapter`) and are not part
-//! of this slice.
+//! bytes, so the adapter's edits and the shared `Texts` journal keep their own encodings. A commit
+//! is the exception the cabinet asked for: the window that holds the lease sends the room's
+//! `.docx`, the listener checks the lease and role, and hands the bytes to the [`CommitSink`] that
+//! stands for the cabinet's callback. A listener without a callback refuses every commit
+//! `unavailable` rather than pretending to store it.
 //!
 //! The envelope and the ticket are not defined here: they are `wordcraft-collab-wire`, the same
 //! definition the cabinet's client speaks, re-exported below so a listener and its tests keep one
@@ -22,11 +24,13 @@
 
 pub use wordcraft_collab_wire::{auth, frame};
 
+pub mod cabinet;
 pub mod health;
 pub mod server;
 pub mod store;
 pub mod tls;
 
+pub use cabinet::{CommitFailure, CommitFailureCode, CommitSink, Committed, MemoryCabinet, RefusingSink};
 pub use tls::TlsFiles;
 
 use std::collections::HashMap;
@@ -34,7 +38,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use craft_live::{Body, DocumentId, Join, JoinRequest, Joined, PeerPresence, Scope, Sequence, SessionError, SessionId};
 use craft_live::{Presence as _, Session as _};
@@ -50,6 +54,9 @@ pub const DEFAULT_MAX_ROOMS: usize = 64;
 pub const DEFAULT_MAX_PEERS: usize = 64;
 /// Frames a peer's outbox holds before one is dropped. The peer can reconnect from its sequence.
 pub const PEER_QUEUE: usize = 256;
+/// How long the document's lease may go unheard before another cabinet session may commit.
+/// Matches the adapter's in-process relay (`ADR WC-0008`).
+pub const LEASE_TTL: Duration = Duration::from_secs(120);
 
 /// What a listener is configured with. A ticket key is required; there is no anonymous mode.
 #[derive(Clone, Debug)]
@@ -135,7 +142,15 @@ impl std::error::Error for RoomError {}
 
 struct PeerSlot {
     session: SessionId,
+    /// The cabinet session the ticket names: the lease is granted to it, not to one socket.
+    cabinet: String,
     tx: SyncSender<ServerMsg>,
+}
+
+/// The cabinet session that holds the document's lease, and when it last spoke.
+struct LeaseEntry {
+    session: String,
+    seen: Instant,
 }
 
 /// One document's authoritative room: the shared relay over a journal on disk and its peer outboxes.
@@ -146,6 +161,9 @@ pub struct Room {
     peers: Mutex<Vec<PeerSlot>>,
     max_peers: usize,
     next_connection: AtomicU64,
+    /// One cabinet session at a time may commit the document; a writer's join offers the lease
+    /// and a disconnect of its last socket frees it.
+    lease: Mutex<Option<LeaseEntry>>,
 }
 
 impl Room {
@@ -161,6 +179,7 @@ impl Room {
             peers: Mutex::new(Vec::new()),
             max_peers: config.max_peers,
             next_connection: AtomicU64::new(0),
+            lease: Mutex::new(None),
         })
     }
 
@@ -189,9 +208,44 @@ impl Room {
         self.peers.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn lock_lease(&self) -> MutexGuard<'_, Option<LeaseEntry>> {
+        self.lease.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The cabinet session that holds the document's lease, if a writer joined.
+    pub fn lease_session(&self) -> Option<String> {
+        self.lock_lease().as_ref().map(|entry| entry.session.clone())
+    }
+
+    /// A writer's join offers it the lease: the first one takes it, a second cabinet session waits
+    /// until the holder is gone or silent. A viewer joins and leaves the lease where it is. The
+    /// join itself is not refused: a second window reads and writes, only its commit waits.
+    fn offer_lease(&self, cabinet: &str, role: craft_live::Role) {
+        if matches!(role, craft_live::Role::View) {
+            return;
+        }
+        let changed = {
+            let mut lease = self.lock_lease();
+            match lease.as_mut() {
+                Some(entry) if entry.session != cabinet && entry.seen.elapsed() < LEASE_TTL => return,
+                Some(entry) if entry.session == cabinet => {
+                    entry.seen = Instant::now();
+                    false
+                }
+                _ => {
+                    *lease = Some(LeaseEntry { session: cabinet.to_owned(), seen: Instant::now() });
+                    true
+                }
+            }
+        };
+        if changed {
+            self.broadcast(&ServerMsg::Lease { session: Some(cabinet.to_owned()) }, None);
+        }
+    }
+
     /// Join a room and register this connection's outbox. The answer's tail is what the client's
     /// resume point asked for; presence travels as a separate list.
-    pub fn join(&self, request: &JoinRequest, tx: SyncSender<ServerMsg>) -> Result<(Joined, Vec<PresenceView>), RoomError> {
+    pub fn join(&self, request: &JoinRequest, cabinet: &str, tx: SyncSender<ServerMsg>) -> Result<(Joined, Vec<PresenceView>), RoomError> {
         if self.peers() >= self.max_peers {
             return Err(RoomError::TooManyPeers);
         }
@@ -205,8 +259,9 @@ impl Room {
         })?;
         let presence = self.relay.snapshot(&self.document).unwrap_or_default();
         self.next_connection.fetch_add(1, Ordering::Relaxed);
-        self.lock_peers().push(PeerSlot { session: joined.session.clone(), tx });
+        self.lock_peers().push(PeerSlot { session: joined.session.clone(), cabinet: cabinet.to_owned(), tx });
         self.broadcast(&ServerMsg::PeerJoined { peer: peer_view(&joined.peer) }, Some(&joined.session));
+        self.offer_lease(cabinet, request.role);
         Ok((joined, presence.iter().map(presence_view).collect()))
     }
 
@@ -230,6 +285,40 @@ impl Room {
         self.relay.release(&self.document, session, scope)
     }
 
+    /// Commit the room's file to the cabinet, the session holding the lease only.
+    ///
+    /// The window builds the `.docx` — the listener keeps no document model — and the sink stores
+    /// it against `expected`. A commit from another cabinet session while the lease lives is
+    /// refused `lease`; a lease silent for [`LEASE_TTL`] is taken by the next commit. An accepted
+    /// commit answers the cabinet's `{version, etag}`; the room journals nothing.
+    pub fn commit(&self, cabinet: &str, expected: Option<&str>, file: &[u8], sink: &dyn CommitSink) -> Result<Committed, (String, String)> {
+        let taken = {
+            let mut lease = self.lock_lease();
+            match lease.as_mut() {
+                Some(entry) if entry.session != cabinet => {
+                    if entry.seen.elapsed() < LEASE_TTL {
+                        return Err(("lease".to_owned(), "another cabinet session holds this document".to_owned()));
+                    }
+                    entry.session = cabinet.to_owned();
+                    entry.seen = Instant::now();
+                    true
+                }
+                Some(entry) => {
+                    entry.seen = Instant::now();
+                    false
+                }
+                None => {
+                    *lease = Some(LeaseEntry { session: cabinet.to_owned(), seen: Instant::now() });
+                    true
+                }
+            }
+        };
+        if taken {
+            self.broadcast(&ServerMsg::Lease { session: Some(cabinet.to_owned()) }, None);
+        }
+        sink.commit(self.document.as_str(), file, expected).map_err(|failure| (failure.wire_code().to_owned(), failure.detail))
+    }
+
     /// Replace this session's ephemeral state and tell every other peer.
     pub fn publish(&self, session: &SessionId, peer_id: &str, display: &str, role: &str, kind: &str, payload: Vec<u8>) -> Result<(), String> {
         self.relay.publish(&self.document, session, kind, payload.clone()).map_err(|error| error.to_string())?;
@@ -246,11 +335,34 @@ impl Room {
         Ok(())
     }
 
-    /// Drop the connection: presence and locks go, the sequence stays.
+    /// Drop the connection: presence and locks go, the sequence stays. A cabinet session's last
+    /// socket frees the document's lease, so a reconnect or the next window may commit.
     pub fn leave(&self, session: &SessionId) {
         let _ = craft_live::Session::leave(&self.relay, &self.document, session);
         let _ = craft_live::Presence::leave(&self.relay, &self.document, session);
-        self.lock_peers().retain(|slot| slot.session != *session);
+        let cabinet = {
+            let mut peers = self.lock_peers();
+            let cabinet = peers.iter().find(|slot| slot.session == *session).map(|slot| slot.cabinet.clone());
+            peers.retain(|slot| slot.session != *session);
+            cabinet
+        };
+        if let Some(cabinet) = cabinet {
+            let still_here = self.lock_peers().iter().any(|slot| slot.cabinet == cabinet);
+            if !still_here {
+                let freed = {
+                    let mut lease = self.lock_lease();
+                    if lease.as_ref().is_some_and(|entry| entry.session == cabinet) {
+                        *lease = None;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if freed {
+                    self.broadcast(&ServerMsg::Lease { session: None }, Some(session));
+                }
+            }
+        }
         self.broadcast(&ServerMsg::PeerLeft { session: session.as_str().to_owned() }, Some(session));
     }
 
@@ -289,6 +401,8 @@ pub struct AppState {
     counters: Counters,
     started: Instant,
     stop: AtomicBool,
+    /// The cabinet behind a commit: `RefusingSink` until a deployment installs a callback.
+    sink: Arc<dyn CommitSink>,
 }
 
 impl AppState {
@@ -299,7 +413,18 @@ impl AppState {
             counters: Counters::default(),
             started: Instant::now(),
             stop: AtomicBool::new(false),
+            sink: Arc::new(RefusingSink),
         }
+    }
+
+    /// Install the cabinet's commit callback this listener hands files to.
+    pub fn with_sink(mut self, sink: Arc<dyn CommitSink>) -> AppState {
+        self.sink = sink;
+        self
+    }
+
+    pub fn sink(&self) -> &dyn CommitSink {
+        self.sink.as_ref()
     }
 
     pub fn config(&self) -> &Config {

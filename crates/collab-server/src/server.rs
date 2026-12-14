@@ -165,6 +165,8 @@ struct Connection {
     session: SessionId,
     peer: PeerView,
     role: Role,
+    /// The cabinet session the ticket names: the lease is granted and checked by it.
+    cabinet: String,
     rx: Receiver<ServerMsg>,
 }
 
@@ -244,7 +246,7 @@ fn authenticate(reader: &mut BufReader<Stream>, state: &Arc<AppState>) -> io::Re
     }
     let (tx, rx): (SyncSender<ServerMsg>, Receiver<ServerMsg>) = sync_channel(crate::PEER_QUEUE);
     let request = JoinRequest { display: display.to_owned(), role: claims.role, resume: resume.to_join() };
-    let (joined, presence) = match room.join(&request, tx) {
+    let (joined, presence) = match room.join(&request, &claims.sid, tx) {
         Ok(joined) => joined,
         Err(RoomError::TooManyPeers) => {
             state.counters.refused.fetch_add(1, Ordering::Relaxed);
@@ -269,8 +271,9 @@ fn authenticate(reader: &mut BufReader<Stream>, state: &Arc<AppState>) -> io::Re
         }
     };
     let peer = frame::peer_view(&joined.peer);
-    write_message(reader.get_mut(), &frame::joined_view(&joined, presence), state)?;
-    Ok(Some(Connection { room, session: joined.session, peer, role: claims.role, rx }))
+    let lease = room.lease_session();
+    write_message(reader.get_mut(), &frame::joined_view(&joined, &claims.sid, lease.as_deref(), presence), state)?;
+    Ok(Some(Connection { room, session: joined.session, peer, role: claims.role, cabinet: claims.sid, rx }))
 }
 
 /// The socket after the join: client frames in, the room's outbox and answered requests out.
@@ -313,6 +316,32 @@ fn dispatch(reader: &mut BufReader<Stream>, state: &Arc<AppState>, connection: &
             return Ok(false);
         }
     };
+    // A commit is a request the connection answers with its own `Committed` frame, not a signal
+    // the room fans out; it is handled before the result-shaped dispatch below.
+    if let ClientMsg::Commit { expected, file } = &message {
+        let Some(file) = base64_decode(file) else {
+            refuse(reader.get_mut(), "malformed", "the commit's file is not base64", state)?;
+            return Ok(true);
+        };
+        if file.len() > frame::MAX_COMMIT_FILE {
+            refuse(reader.get_mut(), "too_large", "the room's commit frame carries a file this size", state)?;
+            return Ok(true);
+        }
+        if connection.role == Role::View {
+            refuse(reader.get_mut(), "read_only", "a viewer does not commit", state)?;
+            return Ok(true);
+        }
+        return match connection.room.commit(&connection.cabinet, expected.as_deref(), &file, state.sink()) {
+            Ok(committed) => {
+                let answer = ServerMsg::Committed { version: committed.version, etag: committed.etag };
+                write_message(reader.get_mut(), &answer, state).map(|()| true)
+            }
+            Err((code, detail)) => {
+                refuse(reader.get_mut(), &code, &detail, state)?;
+                Ok(true)
+            }
+        };
+    }
     let result = match message {
         ClientMsg::Join { .. } => Err(("already_joined".to_owned(), "this connection already joined".to_owned())),
         ClientMsg::Acquire { scope, ttl_ms } => connection.room.acquire(&connection.session, &Scope::new(scope), ttl_ms).map_err(session_error),
@@ -324,6 +353,8 @@ fn dispatch(reader: &mut BufReader<Stream>, state: &Arc<AppState>, connection: &
                 session_error(error)
             })
         }),
+        // Handled above, before the connection-level answer.
+        ClientMsg::Commit { .. } => Ok(()),
         ClientMsg::Presence { kind, payload } => {
             base64_decode(&payload).ok_or_else(|| ("malformed".to_owned(), "the presence payload is not base64".to_owned())).and_then(|payload| {
                 let peer = &connection.peer;

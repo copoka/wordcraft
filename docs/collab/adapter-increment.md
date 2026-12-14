@@ -900,3 +900,45 @@ line the only author of typed characters once every replica seeds and follows it
 structural change's text (a restored block, a comment marker) onto the line. (3) Keep
 `#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live` only when a `#8139`/`#8201` merge moves the
 head.
+
+## The twenty-first increment: the commit and the document lease on the wire (2026-12-14)
+
+The seam had a commit and a lease; the listener had neither, so the cabinet's transport answered
+`Unavailable` and named no lease. This increment carries both across the socket, and the text line
+stays where the twentieth increment put it — the window's typing is still authored through the
+`TextBridge`; a commit journals nothing.
+
+- **The window builds the file.** The listener keeps no document model, so `DocSession::commit`
+  builds the `.docx` from the replica that holds the lease and hands it to the seam's new
+  `commit_file`; a backend that holds the document itself keeps the default, which ignores the
+  bytes and builds its own. `CabinetSession` sends the bytes with the expected etag. A file larger
+  than a frame can carry is refused `TooLarge` before it is written; a chunked or by-reference
+  commit needs its own slice.
+- **The cabinet's callback is a sink.** `collab-server::cabinet::CommitSink` is what the listener
+  hands a file to; a deployment points it at the cabinet's callback, and a listener without one
+  installs `RefusingSink`, which answers `unavailable` and stores nothing. `MemoryCabinet` is the
+  file store the cases use: version, etag, bytes, a conflict when the expected etag moved.
+- **The lease is per cabinet session.** A writer's join offers the lease (`Joined.lease`, broadcast
+  as `Lease`); the first session takes it, a second waits and only its *commit* is refused `lease`
+  — its writes are not gated, so a room stays multi-editor. The holder's last socket frees the
+  lease on disconnect, and a window that reconnects takes it. A lease silent for `LEASE_TTL` (120 s,
+  ADR WC-0008) is taken by the next commit.
+- **The cases.** Two at the cabinet over the real listener: an owner commit crosses the socket into
+  the file store (version, etag, the stored `.docx` carries the room's text), a second window of
+  another cabinet session is refused `Lease` and overwrites nothing, and after the holder's window
+  closes the waiting window commits and holds the lease, while a reconnecting window takes it back
+  from the previous holder; a moved cabinet file is `Conflict` with the window's own `.docx` as the
+  copy, the cabinet's bytes untouched and the etag the window holds unchanged. The seam case that
+  asserted "the listener holds no cabinet lease" now asserts the first writer holds it and the
+  second sees the session name.
+- **Deliberately not here.** An HTTP callback client in the listener (the sink is injected; the
+  deployment's transport is the next slice) and any change to the text line: the bridge remains the
+  author of typed characters.
+
+Gate: `cargo xtask ci` 9/9 on host `agents` (§5.118 records the run); `.github` untouched; the
+`craft-live` pin stays `83724dbd`.
+
+**Next.** (1) Make the text line the only author of typed characters and carry a structural
+change's text onto it. (2) Point the listener's `CommitSink` at the cabinet's HTTP callback and
+carry a large file by chunks or by reference. (3) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin
+`craft-live` only when a `#8139`/`#8201` merge moves the head.

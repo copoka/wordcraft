@@ -23,9 +23,15 @@
 //!   has a gap. A resume by an adapter version therefore reads the whole edit line back and skips
 //!   the applied prefix: the room cannot be asked for a point in a numbering it does not keep.
 //!
-//! What stays out: the cabinet commit callback and the document lease (the listener has neither),
-//! recovery handback (the listener does not apply edits) and TLS. A room ticket never reaches a
-//! log or an error; [`Ticket`](wordcraft_collab_client::Ticket) already keeps it out of `Debug`.
+//! The cabinet's side of a commit crosses the same socket: the window builds the room's `.docx`
+//! (the listener keeps no document model), sends it with the etag the last accepted commit
+//! returned, and the listener hands the bytes to its cabinet callback. The room holds the
+//! document's lease and names the cabinet session that may commit; the lease frees when that
+//! session's last window disconnects.
+//!
+//! What stays out: recovery handback (the listener does not apply edits) and TLS. A room ticket
+//! never reaches a log or an error; [`Ticket`](wordcraft_collab_client::Ticket) already keeps it out
+//! of `Debug`.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
@@ -344,7 +350,7 @@ impl Session for CabinetSession {
     fn commit(&mut self, _expected: Option<&str>) -> Result<Committed, CommitRefusal> {
         let code = if self.role.may_commit() { CommitRefusalCode::Unavailable } else { CommitRefusalCode::ReadOnly };
         let detail = if self.role.may_commit() {
-            "the cabinet commit callback is not part of the listener"
+            "the listener keeps no document model: the commit carries the window's file"
         } else if self.role.may_edit() {
             "an editor writes but does not commit"
         } else {
@@ -353,8 +359,23 @@ impl Session for CabinetSession {
         Err(CommitRefusal::new(code, detail))
     }
 
+    fn commit_file(&mut self, expected: Option<&str>, file: &[u8]) -> Result<Committed, CommitRefusal> {
+        if !self.role.may_commit() {
+            let detail = if self.role.may_edit() { "an editor writes but does not commit" } else { "a viewer does not commit" };
+            return Err(CommitRefusal::new(CommitRefusalCode::ReadOnly, detail));
+        }
+        let client = self.client.as_mut().ok_or_else(|| CommitRefusal::new(CommitRefusalCode::Refused, "the handle has not joined a room"))?;
+        client
+            .commit(expected, file)
+            .map(|committed| Committed { version: committed.version, etag: committed.etag })
+            .map_err(|error| commit_refusal(error, file))
+    }
+
     fn lease(&self) -> Option<Lease> {
-        None
+        let client = self.client.as_ref()?;
+        let session = client.lease_session()?.to_owned();
+        let held = session == client.cabinet();
+        Some(Lease { session, held })
     }
 
     fn journal_id(&self) -> Option<String> {
@@ -368,6 +389,27 @@ fn release(client: &mut Client, scopes: &[String]) {
     for name in scopes {
         // A scope's TTL bounds a failed release; a release error must not mask the submission's.
         let _ = client.release(name);
+    }
+}
+
+/// A socket commit as the adapter's cabinet vocabulary: a conflict keeps the window's file as the
+/// copy, because the cabinet's answer never carries bytes back over the room.
+fn commit_refusal(error: ClientError, file: &[u8]) -> CommitRefusal {
+    match &error {
+        ClientError::ReadOnly => CommitRefusal::new(CommitRefusalCode::ReadOnly, error.to_string()),
+        ClientError::Locked => CommitRefusal::new(CommitRefusalCode::Lease, "another cabinet session holds this document"),
+        ClientError::Expired => CommitRefusal::new(CommitRefusalCode::Unauthorized, "the ticket expired; refresh it before dialing"),
+        ClientError::Refused { code, .. } if code == "lease" => {
+            CommitRefusal::new(CommitRefusalCode::Lease, "another cabinet session holds this document")
+        }
+        ClientError::Refused { code, .. } if code == "read_only" => CommitRefusal::new(CommitRefusalCode::ReadOnly, error.to_string()),
+        ClientError::Refused { code, .. } if code == "conflict" => {
+            CommitRefusal::conflict(format!("the cabinet holds a file this session did not see: {error}"), file.to_vec())
+        }
+        ClientError::Refused { code, .. } if code == "unauthorized" => CommitRefusal::new(CommitRefusalCode::Unauthorized, error.to_string()),
+        ClientError::Refused { code, .. } if code == "too_large" => CommitRefusal::new(CommitRefusalCode::TooLarge, error.to_string()),
+        ClientError::Refused { code, .. } if code == "unavailable" => CommitRefusal::new(CommitRefusalCode::Unavailable, error.to_string()),
+        _ => CommitRefusal::new(CommitRefusalCode::Unavailable, error.to_string()),
     }
 }
 

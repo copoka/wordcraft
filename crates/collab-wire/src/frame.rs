@@ -19,6 +19,11 @@ pub const PONG: u8 = 0xA;
 /// The size cap a frame is checked against before its payload is allocated.
 pub const MAX_FRAME: usize = 1 << 20;
 
+/// The largest `.docx` a commit frame can carry: base64 and the envelope must still fit
+/// [`MAX_FRAME`]. A cabinet with a larger file needs a chunked or by-reference commit, which the
+/// listener does not offer yet; the client refuses the commit as `too_large` instead of losing it.
+pub const MAX_COMMIT_FILE: usize = MAX_FRAME / 4 * 3 - 4096;
+
 /// The `101` answer to a client's upgrade request. The method, path and headers were checked.
 pub fn upgrade_response(key: &str) -> String {
     format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", accept_key(key))
@@ -142,6 +147,13 @@ pub enum ClientMsg {
     Submit {
         body: WireBody,
     },
+    /// Publish the room's `.docx` to the cabinet. The listener holds no document model, so the
+    /// window that holds the lease builds the file and sends it; `expected` is the etag the last
+    /// accepted commit returned. Only a session holding the document's lease may commit.
+    Commit {
+        expected: Option<String>,
+        file: String,
+    },
     Presence {
         kind: String,
         payload: String,
@@ -212,6 +224,8 @@ impl WireBody {
 pub enum ServerMsg {
     Joined {
         session: String,
+        /// The cabinet session the ticket names; the client compares it with the lease.
+        cabinet: String,
         peer: PeerView,
         relay: String,
         sequence: u64,
@@ -219,6 +233,8 @@ pub enum ServerMsg {
         resumed: bool,
         tail: Vec<EntryView>,
         locks: Vec<LockView>,
+        /// The cabinet session that holds the document's lease, if any.
+        lease: Option<String>,
         presence: Vec<PresenceView>,
     },
     Entry {
@@ -227,6 +243,17 @@ pub enum ServerMsg {
     },
     Accepted {
         sequence: u64,
+    },
+    /// The cabinet's copy of an accepted commit: its own file version and the etag the next
+    /// commit sends as `expected`.
+    Committed {
+        version: u64,
+        etag: String,
+    },
+    /// A writer joined or left: this cabinet session now holds the document's lease, or `None`
+    /// when the lease is free.
+    Lease {
+        session: Option<String>,
     },
     Presence {
         peer: String,
@@ -298,9 +325,10 @@ pub fn lock_view(lock: &Lock) -> LockView {
     LockView { scope: lock.scope.as_str().to_owned(), session: lock.session.as_str().to_owned(), expires_in_ms: lock.expires_in_ms }
 }
 
-pub fn joined_view(joined: &Joined, presence: Vec<PresenceView>) -> ServerMsg {
+pub fn joined_view(joined: &Joined, cabinet: &str, lease: Option<&str>, presence: Vec<PresenceView>) -> ServerMsg {
     ServerMsg::Joined {
         session: joined.session.as_str().to_owned(),
+        cabinet: cabinet.to_owned(),
         peer: peer_view(&joined.peer),
         relay: joined.relay.as_str().to_owned(),
         sequence: joined.sequence.0,
@@ -308,6 +336,7 @@ pub fn joined_view(joined: &Joined, presence: Vec<PresenceView>) -> ServerMsg {
         resumed: joined.resumed,
         tail: joined.tail.iter().map(entry_view).collect(),
         locks: joined.locks.iter().map(lock_view).collect(),
+        lease: lease.map(str::to_owned),
         presence,
     }
 }

@@ -75,7 +75,10 @@ fn two_cabinet_peers_converge_through_the_listener() {
     };
     assert_eq!(peer.role, Role::Editor);
     assert_eq!(peer.presence.caret, Some(Cursor { block, offset: 3 }));
-    assert!(alice.lease().is_none(), "the listener holds no cabinet lease");
+    // The room holds one document lease: the writer that joined first may commit, the later one
+    // waits; a commit is the only act the lease gates.
+    assert!(alice.lease().expect("the room holds the document's lease").held, "the first writer holds the lease");
+    assert_eq!(bob.lease().expect("the room names the lease to the second writer").session, "cabinet-alice");
     assert_eq!(bob.doc.plain_text(StoryRef::Body), "hello world!");
     stop(&state, addr, handle);
 }

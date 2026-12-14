@@ -29,6 +29,7 @@ wordcraft-collab-adapter = { workspace = true }
 wordcraft-collab-cabinet = { workspace = true }
 wordcraft-collab-client = { workspace = true }
 wordcraft-doc = { workspace = true }
+wordcraft-docx = { workspace = true }
 
 [lints]
 workspace = true

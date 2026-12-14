@@ -349,16 +349,28 @@ pub trait Session {
     /// Take the text the session orphaned for this peer, if any.
     fn recovered(&mut self) -> Vec<Recovered>;
 
-    /// Commit the room's document to the cabinet.
+    /// Commit the room's document to the cabinet, for a backend that holds the document itself.
     ///
     /// `expected` is the etag the previous accepted commit returned; `None` is the first commit of
-    /// the session, or one whose etag the session does not know. The room holds the etag with its
+    /// the session, or one whose etag the session does not know. The backend holds the etag with its
     /// own state and uses it when it has one; `expected` is the fallback for a backend that does
-    /// not persist it. The room builds the `.docx`, posts it with this expected version, and
+    /// not persist it. Such a backend builds the `.docx`, posts it with this expected version, and
     /// answers with the cabinet's version and etag. A cabinet whose file moved answers
     /// [`CommitRefusalCode::Conflict`], and the refusal carries the room's bytes as the copy the
-    /// owner may save; the cabinet is never overwritten.
+    /// owner may save; the cabinet is never overwritten. A network backend receives the window's
+    /// file through [`Session::commit_file`] instead.
     fn commit(&mut self, expected: Option<&str>) -> Result<Committed, CommitRefusal>;
+
+    /// Commit `file` — the window's `.docx` — to the cabinet.
+    ///
+    /// A backend that holds the document itself builds the file and answers [`Session::commit`];
+    /// this default hands the bytes over and lets it do so. A backend that reaches the cabinet
+    /// through a network — the listener keeps no document model — sends the file and answers the
+    /// cabinet's version. `expected` and the refusals mean the same as in [`Session::commit`].
+    fn commit_file(&mut self, expected: Option<&str>, file: &[u8]) -> Result<Committed, CommitRefusal> {
+        let _ = file;
+        self.commit(expected)
+    }
 
     /// Which cabinet session holds the document, and whether it is this handle's. `None` before
     /// any writer has joined.

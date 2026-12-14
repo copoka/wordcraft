@@ -16,8 +16,9 @@ use craft_live::{Body, Role, Scope};
 use wordcraft_collab_client::{ClientError, Endpoint, Ticket, WireBody, now_secs};
 use wordcraft_collab_server::auth::{self, Claims};
 use wordcraft_collab_server::server;
-use wordcraft_collab_server::{AppState, Config, TlsFiles};
+use wordcraft_collab_server::{AppState, CommitSink, Config, TlsFiles};
 
+mod commit;
 mod seam;
 mod tls;
 
@@ -52,6 +53,17 @@ fn start_with(dir: PathBuf, tls: Option<TlsFiles>) -> (Arc<AppState>, SocketAddr
     let addr = listener.local_addr().expect("addr");
     let config = Config { bind: "127.0.0.1:0".to_owned(), jwt_secret: SECRET.to_vec(), data_dir: dir, max_rooms: 8, max_peers: 8, tls };
     let state = Arc::new(AppState::new(config));
+    let serving = Arc::clone(&state);
+    let handle = thread::spawn(move || server::serve(serving, listener).expect("serve"));
+    (state, addr, handle)
+}
+
+/// A listener whose commit callback is `sink`: the cabinet's file store behind the wire.
+fn start_with_sink(dir: PathBuf, sink: Arc<dyn CommitSink>) -> (Arc<AppState>, SocketAddr, thread::JoinHandle<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let config = Config { bind: "127.0.0.1:0".to_owned(), jwt_secret: SECRET.to_vec(), data_dir: dir, max_rooms: 8, max_peers: 8, tls: None };
+    let state = Arc::new(AppState::new(config).with_sink(sink));
     let serving = Arc::clone(&state);
     let handle = thread::spawn(move || server::serve(serving, listener).expect("serve"));
     (state, addr, handle)

@@ -27,8 +27,9 @@
 //!
 //! The link is native: it dials `std::net`. The web path has its own host bridge
 //! (`docs/collab/host-bridge.md`) and does not use this crate. [`Tls`] puts the same frames under a
-//! verified TLS layer (`Endpoint::with_tls`); the cabinet's commit/lease callback stays outside
-//! this slice.
+//! verified TLS layer (`Endpoint::with_tls`). A commit crosses the same socket: the window that
+//! holds the lease sends the room's `.docx` with the expected etag, and the room answers the
+//! cabinet's version or a refusal; the lease names the cabinet session that may commit.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
@@ -39,7 +40,7 @@ mod journal;
 mod link;
 mod tls;
 
-pub use client::{Client, ClientError, QUIET};
+pub use client::{Client, ClientError, Committed, QUIET};
 pub use endpoint::{Endpoint, Ticket, now_secs};
 pub use journal::{Gap, Journal};
 pub use link::Link;

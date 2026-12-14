@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use craft_live::Body;
-use wordcraft_collab_wire::frame::{ClientMsg, EntryView, LockView, PeerView, PresenceView, ServerMsg, WireBody};
+use wordcraft_collab_wire::frame::{self, ClientMsg, EntryView, LockView, PeerView, PresenceView, ServerMsg, WireBody};
 
 use crate::endpoint::Endpoint;
 use crate::journal::{Gap, Journal};
@@ -90,6 +90,14 @@ impl fmt::Display for ClientError {
 
 impl std::error::Error for ClientError {}
 
+/// What the cabinet answered an accepted commit: its own file version and the etag the next
+/// commit sends as `expected`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Committed {
+    pub version: u64,
+    pub etag: String,
+}
+
 /// One joined connection to a room.
 #[derive(Debug)]
 pub struct Client {
@@ -97,12 +105,15 @@ pub struct Client {
     document: String,
     display: String,
     session: String,
+    cabinet: String,
     peer: PeerView,
     relay: String,
     replica: u64,
     resumed: bool,
     journal: Journal,
     locks: Vec<LockView>,
+    /// The cabinet session the room says holds the document's lease, if any.
+    lease: Option<String>,
     presence: Vec<PresenceView>,
     refusals: Vec<(String, String)>,
 }
@@ -110,7 +121,7 @@ pub struct Client {
 impl Client {
     /// A client from the room's answer to a join. `joined` must be [`ServerMsg::Joined`].
     pub(crate) fn opened(endpoint: &Endpoint, display: &str, link: Link, joined: ServerMsg) -> Result<Client, ClientError> {
-        let ServerMsg::Joined { session, peer, relay, sequence, replica, resumed, tail, locks, presence } = joined else {
+        let ServerMsg::Joined { session, cabinet, peer, relay, sequence, replica, resumed, tail, locks, lease, presence } = joined else {
             return Err(ClientError::Handshake("the room's first answer is not a join".to_owned()));
         };
         let journal = Journal::settled(tail, sequence).map_err(ClientError::Gap)?;
@@ -119,12 +130,14 @@ impl Client {
             document: endpoint.document().to_owned(),
             display: display.to_owned(),
             session,
+            cabinet,
             peer,
             relay,
             replica,
             resumed,
             journal,
             locks,
+            lease,
             presence,
             refusals: Vec::new(),
         })
@@ -143,6 +156,16 @@ impl Client {
     /// The session the room granted this connection; it names the peer's presence and locks.
     pub fn session(&self) -> &str {
         &self.session
+    }
+
+    /// The cabinet session the ticket names; the lease is granted to it, not to one socket.
+    pub fn cabinet(&self) -> &str {
+        &self.cabinet
+    }
+
+    /// The cabinet session that holds the document's lease, if any.
+    pub fn lease_session(&self) -> Option<&str> {
+        self.lease.as_deref()
     }
 
     /// This connection's own peer record, as the room wrote it into the join.
@@ -265,6 +288,35 @@ impl Client {
         Ok(self.journal.after(since))
     }
 
+    /// Commit `file` to the cabinet through the room and answer the cabinet's version and etag.
+    ///
+    /// The listener holds no document model: the window that holds the lease builds the `.docx`
+    /// and sends it. `expected` is the etag the last accepted commit returned. A room whose lease
+    /// belongs to another cabinet session answers `lease`; a cabinet that moved answers `conflict`
+    /// and stores nothing. A file larger than [`frame::MAX_COMMIT_FILE`] is refused here, before a
+    /// frame too large for the room is written.
+    pub fn commit(&mut self, expected: Option<&str>, file: &[u8]) -> Result<Committed, ClientError> {
+        if file.len() > frame::MAX_COMMIT_FILE {
+            return Err(ClientError::Refused {
+                code: "too_large".to_owned(),
+                detail: format!("the file is {} bytes and a commit frame carries at most {}", file.len(), frame::MAX_COMMIT_FILE),
+            });
+        }
+        self.drain(SETTLE)?;
+        let message = ClientMsg::Commit { expected: expected.map(str::to_owned), file: STANDARD.encode(file) };
+        self.send(&message)?;
+        loop {
+            let Some(message) = self.next(ANSWER_WAIT)? else {
+                return Err(ClientError::Timeout("the commit"));
+            };
+            match message {
+                ServerMsg::Committed { version, etag } => return Ok(Committed { version, etag }),
+                ServerMsg::Refused { code, detail } => return Err(ClientError::refused(&code, &detail)),
+                other => self.absorb(other)?,
+            }
+        }
+    }
+
     /// Read the messages the room has already sent, up to `wait` of quiet.
     ///
     /// Answers how many were read. An entry ahead of this replica's sequence is a
@@ -328,8 +380,12 @@ impl Client {
                 self.refusals.push((code, detail));
                 Ok(())
             }
+            ServerMsg::Lease { session } => {
+                self.lease = session;
+                Ok(())
+            }
             // The join was read where the connection opened; an acknowledgement adds nothing here.
-            ServerMsg::Joined { .. } | ServerMsg::Accepted { .. } | ServerMsg::Pong => Ok(()),
+            ServerMsg::Joined { .. } | ServerMsg::Accepted { .. } | ServerMsg::Committed { .. } | ServerMsg::Pong => Ok(()),
         }
     }
 }

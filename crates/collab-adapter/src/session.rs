@@ -639,8 +639,9 @@ impl DocSession {
 
     /// Commit the room's document to the cabinet.
     ///
-    /// The room builds the file; this replica sends the etag the previous accepted commit returned
-    /// and shows the cabinet's answer. Only the owner commits: an editor writes but the file is
+    /// This replica builds the `.docx` (the listener keeps no document model, so the window that
+    /// holds the lease is the builder) and sends the etag the previous accepted commit returned;
+    /// the cabinet's answer is shown. Only the owner commits: an editor writes but the file is
     /// not theirs to publish (TASK.md §6). A [`CommitRefusalCode::Conflict`] means the file moved
     /// outside the session; its [`CommitRefusal::copy`] is the room's `.docx`, saved as a copy
     /// without touching the cabinet's version.
@@ -649,7 +650,9 @@ impl DocSession {
             let detail = if self.role.may_edit() { "an editor writes but does not commit" } else { "a viewer does not commit" };
             return Err(CommitRefusal::new(CommitRefusalCode::ReadOnly, detail));
         }
-        let committed = self.transport.commit(self.cabinet_etag.as_deref())?;
+        let file = wordcraft_docx::write(&self.doc)
+            .map_err(|error| CommitRefusal::new(CommitRefusalCode::Unavailable, format!("the window could not build the file: {error}")))?;
+        let committed = self.transport.commit_file(self.cabinet_etag.as_deref(), &file)?;
         self.cabinet_etag = Some(committed.etag.clone());
         Ok(committed)
     }

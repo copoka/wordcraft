@@ -1396,3 +1396,28 @@ file by reference if the cabinet's limit moves.
 fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
 (3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
 by reference if the cabinet's limit moves.
+
+### 5.131 `origin/main` `f54327fba` merged (2026-12-15, 05:4xZ)
+
+- **What moved.** Merge `origin/main` `f54327fba` (#10076/#10322/#10535 and 9 more, +12
+  commits after `c0913d990`, 20 files +380/-54) into `collab/integration` as `44a59c6ad`
+  (parents `fc20d65f2` + `f54327fba`, `--no-ff`, no conflicts). The stream is tracked move
+  sources removed on accept (#10076), preview leaving on an empty recipient list, picture
+  ribbon styles/colors/corrections/transparency icons, table ribbon and cell-size controls,
+  mail-merge recipient and font-download fixes. `.github` tree, the `83724dbd` craft-live pin
+  and `Cargo.lock` are byte-identical before and after; `origin/main` is an ancestor (behind 0).
+- **Gate** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `44a59c6ad`: fmt, clippy, test
+  (7640 started, 8 skipped — 7 more than §5.130), i18n-report, language, doctest, assets,
+  layers and wasm green (`.craft/artifacts/20261215/wordcraft-gate-main-f54327fba.log`).
+- **Push.** FF `fc20d65f2 → 44a59c6ad` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `f54327fba` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261215/wordcraft-main-drift-f54327fba-20261215.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
+(3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
+by reference if the cabinet's limit moves.

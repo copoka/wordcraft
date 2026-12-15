@@ -1038,6 +1038,32 @@ no file bytes inlined.
 Gate: `cargo xtask ci` 9/9 on host `agents` (§5.133 records the run); `.github` untouched; the
 `craft-live` pin stays `83724dbd`.
 
-**Next.** (1) Wire the deployment's `COLLAB_CABINET_URL` in the cabinet runbook and document the
-cabinet staging endpoint a reference names. (2) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin
-`craft-live` only when a `#8139`/`#8201` merge moves the head.
+## Cabinet deployment: the staging endpoint a reference names (2026-12-15)
+
+`ClientMsg::CommitRef` crosses the room with `{expected, reference, size}`; the cabinet endpoint
+behind `HttpCabinetSink` is the contract that makes it work.
+
+- **Endpoint.** `PUT {base}/{document}/content`, with `{document}` percent-encoded. An inline
+  commit sends the `.docx` body (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`);
+  a reference commit sends an **empty** body with `X-Wordcraft-Reference: {reference}` and
+  `X-Wordcraft-Reference-Size: {size}`. The reference is 1..=2048 visible ASCII bytes
+  (`MAX_COMMIT_REFERENCE`, bytes `0x21..=0x7e`), validated by the client, the listener and the
+  sink. `If-Match: {expected}` is sent whenever the window holds an etag; without one the header is
+  absent.
+- **Answer.** `200`/`201` with JSON `{version, etag}`: the cabinet resolves the staged file and
+  stores the room's `.docx` as the new version. `409` means the etag is stale; the window still
+  builds its `.docx` and keeps it as its copy while keeping the etag it holds. `401`/`403` map to
+  `Unauthorized`; `413` to `TooLarge`; `410`/`415`, any `5xx` or an unreachable callback to
+  `Unavailable` (the cabinet's reason is carried, at most 240 characters); any other status to
+  `Refused`. The same status map applies to inline and reference commits
+  (`crates/collab-server/src/cabinet.rs`, `HttpCabinetSink::answer`).
+- **Deployment.** `wordcraft-collab-server` installs `HttpCabinetSink` from `COLLAB_CABINET_URL`
+  (`crates/collab-server/src/main.rs`); an empty or unset variable leaves `RefusingSink`, which
+  refuses every commit `unavailable` and stores nothing, and a malformed URL exits with status 2.
+  A cabinet deployment must therefore serve the `PUT .../content` endpoint above before the server
+  can accept inline or reference commits.
+
+**Next.** (1) Keep `#10743`/`#7747`/`#10081` mergeable; new `origin/main` drift keeps merge → gate →
+fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by 2026-12-19).
+(3) Point the cabinet's runbook at `COLLAB_CABINET_URL` so the deployed listener dials its staging
+endpoint instead of the refusing default.

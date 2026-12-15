@@ -48,14 +48,29 @@ This file is docs-only and changes no code.
   cross-machine golden page image; that remains the project's named risk.
 - **Host-side by design.** The cabinet's version store, the invite/token issuance and the "save a
   copy" button live outside this repository; `Session::commit` and the `409` copy are the seam
-  they call.
+  they call. The staging endpoint behind `ClientMsg::CommitRef` and the `COLLAB_CABINET_URL`
+  deployment requirement are recorded below.
 - **A formatting command or a paste still starts its own undo step** (`docs/collab/adapter-increment.md`,
   increment 13). Grouping a formatting run is only due if Word parity asks.
 - **Re-pin** `craft-live` waits for the `#8139`/`#8201` merge commit; it is its own change, not part
   of this audit.
 
+## Cabinet staging endpoint and deployment (2026-12-15)
+
+`ClientMsg::CommitRef` names a staged file by reference (1..=2048 visible ASCII bytes,
+`MAX_COMMIT_REFERENCE`). The cabinet endpoint `HttpCabinetSink` calls is
+`PUT {base}/{document}/content` with an empty body, `X-Wordcraft-Reference` and
+`X-Wordcraft-Reference-Size` headers, and `If-Match` when the window holds an etag; the cabinet
+resolves the staged file and answers `{version, etag}`. `409` returns `Conflict` with the window's
+copy, `401`/`403` `Unauthorized`, `413` `TooLarge`; `410`/`415`, `5xx` and an unreachable endpoint
+map to `Unavailable`. Deployment: `wordcraft-collab-server` installs the callback from
+`COLLAB_CABINET_URL` (`crates/collab-server/src/main.rs`); without the variable `RefusingSink`
+refuses every commit `unavailable`. The contract lives in `adapter-increment.md`, "Cabinet
+deployment: the staging endpoint a reference names".
+
 ## Next
 
 Keep `#10743`/`#7747`/`#10081` mergeable; re-run this audit whenever the truth head moves or a
 TASK section gains new evidence. Re-pin `craft-live` on the craft-libs merge, and carry the §7
-server line to truth when the RFC-0020 path asks for it.
+server line to truth when the RFC-0020 path asks for it. Point the cabinet's deployment runbook at
+`COLLAB_CABINET_URL` and serve the staging endpoint above.

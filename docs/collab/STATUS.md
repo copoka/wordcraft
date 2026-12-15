@@ -1502,3 +1502,33 @@ a reference names. (2) Keep the PRs mergeable; drift → merge → gate → fork
 fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
 (3) Wire `COLLAB_CABINET_URL` in the cabinet runbook and document the staging endpoint a
 reference names.
+
+### 5.135 `origin/main` `366d672a1` merged; staging endpoint and `COLLAB_CABINET_URL` documented (2026-12-15, 08:5xZ)
+
+- **What moved.** Merge `origin/main` `366d672a1` (#10488: turned-table PDF link hit areas and
+  tagged ownership/bounds, #7816, +8 commits after `868adca5d`, 7 files +610/-45) into
+  `collab/integration` as `52c9b1513` (parents `5d1925c5a` + `366d672a1`, `--no-ff`, no conflicts).
+  `.github` tree (`0d8227ef8c`), `Cargo.lock` and the `83724dbd` craft-live pin are byte-identical
+  before and after; `origin/main` is an ancestor (behind 0).
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`, `CARGO_BUILD_JOBS=4`,
+  `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on `52c9b1513` (`RC=0`): fmt,
+  clippy, test (7653 tests run, 8 skipped — 7 more than §5.134), i18n-report, language, doctest,
+  assets, layers and wasm green (`.craft/artifacts/20261215/wordcraft-gate-main-366d672a1.log`).
+- **Docs slice.** `docs/collab/adapter-increment.md` ("Cabinet deployment: the staging endpoint a
+  reference names") and `docs/collab/acceptance.md` record the cabinet contract behind
+  `ClientMsg::CommitRef`: `PUT {base}/{document}/content` with an empty body, `If-Match` when an
+  etag is held, `X-Wordcraft-Reference`/`X-Wordcraft-Reference-Size` (1..=2048 visible ASCII,
+  `MAX_COMMIT_REFERENCE`), `{version, etag}` answer; `410`/`415`/`5xx`/unreachable → `Unavailable`,
+  `409` → `Conflict` with the window's copy, `401`/`403` → `Unauthorized`, `413` → `TooLarge`. The
+  deployment rule is recorded too: `wordcraft-collab-server` reads `COLLAB_CABINET_URL`
+  (`crates/collab-server/src/main.rs`), without it `RefusingSink` refuses every commit.
+- **Push.** FF `5d1925c5a → 52c9b1513` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `366d672a1` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261215/wordcraft-cabinet-staging-endpoint-doc-20261215.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
+(3) Point the cabinet's deployment runbook at `COLLAB_CABINET_URL` and serve the staging endpoint.

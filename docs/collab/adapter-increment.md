@@ -1007,3 +1007,37 @@ Gate: `cargo xtask ci` 9/9 on host `agents` (§5.120 records the run); `.github`
 **Next.** (1) Wire the deployment's `COLLAB_CABINET_URL` in the cabinet runbook, or carry a large
 file by reference. (2) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin `craft-live` only when a
 `#8139`/`#8201` merge moves the head.
+
+## The twenty-fourth increment: a large commit travels by reference (2026-12-15)
+
+A `.docx` over `MAX_COMMIT_TOTAL` (16 MiB) was refused `too_large` even with chunks. The window
+now stages the file with the cabinet and crosses the room with a reference and its length, with
+no file bytes inlined.
+
+- **Wire.** `ClientMsg::CommitRef { expected, reference, size }`: the reference is 1..=2048 visible
+  ASCII bytes (`MAX_COMMIT_REFERENCE`), validated by both the client and the listener. The
+  listener checks the role and document lease exactly like an inline commit and hands the
+  reference to the sink; a viewer is `read_only`, another cabinet session is `lease`. An inline
+  `Commit` over `MAX_COMMIT_TOTAL` still refuses `too_large` and now names the reference path.
+- **Cabinet.** `CommitSink::commit_reference` defaults to `Unavailable`, so the in-memory store
+  and a listener without a callback refuse explicitly and store nothing. `HttpCabinetSink` sends
+  `PUT {base}/{document}/content` with an empty body, `If-Match` when an etag is held, and
+  `X-Wordcraft-Reference` / `X-Wordcraft-Reference-Size`; the cabinet resolves the staged file and
+  answers `{version, etag}`. `410`/`415` and `5xx`/unreachable map to `Unavailable`; the rest map
+  as inline (`409` `Conflict`, `401`/`403` `Unauthorized`, `413` `TooLarge`).
+- **Window.** `Client::commit_reference`, `seam::Session::commit_reference`,
+  `CabinetSession::commit_reference` and `DocSession::commit_by_reference` carry the path. The
+  window still builds its `.docx` so a `409` conflict returns it as the owner's copy and keeps the
+  etag it holds.
+- **Cases.** A file size over the total (20 MiB) commits by reference over the real listener into
+  an HTTP callback with an empty body, the reference/size headers and no inline bytes; the inline
+  path over the total still refuses `too_large`; a window's `commit_by_reference` succeeds and a
+  `409` keeps its copy; a sink without reference support refuses `unavailable` and stores nothing;
+  `410`/`503` map to `Unavailable` with the cabinet's reason.
+
+Gate: `cargo xtask ci` 9/9 on host `agents` (§5.133 records the run); `.github` untouched; the
+`craft-live` pin stays `83724dbd`.
+
+**Next.** (1) Wire the deployment's `COLLAB_CABINET_URL` in the cabinet runbook and document the
+cabinet staging endpoint a reference names. (2) Keep `#10743`/`#7747`/`#10081` mergeable; re-pin
+`craft-live` only when a `#8139`/`#8201` merge moves the head.

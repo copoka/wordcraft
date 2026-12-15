@@ -1446,3 +1446,34 @@ by reference if the cabinet's limit moves.
 fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
 (3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large
 file by reference if the cabinet's limit moves.
+
+### 5.133 The large commit travels by reference through the cabinet (2026-12-15, 07:1xZ)
+
+- **Increment 24.** `1d7d47ca9` (adapter-increment.md Next 1). `ClientMsg::CommitRef {expected,
+  reference, size}` carries a staged-file reference (1..=2048 visible ASCII bytes,
+  `MAX_COMMIT_REFERENCE`) and length instead of bytes; the listener validates role and lease
+  like an inline commit and hands it to `CommitSink::commit_reference`.
+- **Cabinet.** The sink default is `Unavailable` (in-memory store and no callback refuse
+  explicitly and store nothing). `HttpCabinetSink` sends `PUT {base}/{document}/content` with
+  an empty body, `If-Match` when held, `X-Wordcraft-Reference`/`X-Wordcraft-Reference-Size`;
+  `410`/`415`/`5xx`/unreachable map to `Unavailable`, the rest as inline.
+- **Window.** `Client::commit_reference`, `seam::Session::commit_reference`,
+  `CabinetSession::commit_reference` and `DocSession::commit_by_reference`; the window still
+  builds its `.docx` for a `409` copy. Inline `Client::commit` over `MAX_COMMIT_TOTAL` still
+  refuses `too_large` and names the reference path.
+- **Cases.** Four new cases in `tests/cabinet/commit.rs`: 20 MiB by reference reaches the HTTP
+  callback with an empty body, the reference/size headers and no inline bytes (oversize inline
+  still `too_large`); a window's commit succeeds and a `409` keeps its copy; a sink without
+  reference support refuses `unavailable`; `410`/`503` map to `Unavailable`.
+- **Gate** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `1d7d47ca9`: fmt, clippy, test (7645 tests,
+  8 skipped — 4 more than §5.132), i18n-report, language, doctest, assets, layers and wasm green
+  (`.craft/artifacts/20261215/wordcraft-gate-inc24-1d7d47ca9.log`).
+- **Push.** FF `1c05ba6c8 → 1d7d47ca9` plus this docs commit to `copoka/wordcraft`
+  `collab/integration`; `.github` untouched, craft-live pin `83724dbd`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable, heads untouched; truth-only slice. Artifact:
+  `.craft/artifacts/20261215/wordcraft-inc24-large-file-by-reference-20261215.md`.
+
+**Next.** (1) Wire `COLLAB_CABINET_URL` in the cabinet runbook and document the staging endpoint
+a reference names. (2) Keep the PRs mergeable; drift → merge → gate → fork push. (3) Re-pin `craft-live` only if `#8139`/`#8201` moves the head (by 2026-12-19).

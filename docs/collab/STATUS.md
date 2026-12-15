@@ -1477,3 +1477,28 @@ file by reference if the cabinet's limit moves.
 
 **Next.** (1) Wire `COLLAB_CABINET_URL` in the cabinet runbook and document the staging endpoint
 a reference names. (2) Keep the PRs mergeable; drift → merge → gate → fork push. (3) Re-pin `craft-live` only if `#8139`/`#8201` moves the head (by 2026-12-19).
+
+### 5.134 `origin/main` `868adca5d` merged (2026-12-15, 07:4xZ)
+
+- **What moved.** Merge `origin/main` `868adca5d` (#5458, +4 commits after `26fd9123a`, 6 files
+  +161/-7) into `collab/integration` as `56475ff03` (parents `9502874cf` + `868adca5d`,
+  `--no-ff`, no conflicts). The stream is layout: a cell's end mark below a floating table adds
+  no line, matching Word (`crates/layout/src/table.rs` + tests, `flow.rs`, parity/roadmap rows).
+  `.github` tree (`0d8227ef8c`), `Cargo.lock` (`e7d01076df`) and the `83724dbd` craft-live pin
+  are byte-identical before and after; `origin/main` is an ancestor (behind 0).
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on
+  `56475ff03`: fmt, clippy, test (7646 tests, 8 skipped — 1 more than §5.133), i18n-report,
+  language, doctest, assets, layers and wasm green
+  (`.craft/artifacts/20261215/wordcraft-gate-main-868adca5d.log`).
+- **Push.** FF `9502874cf → 56475ff03` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `868adca5d` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261215/wordcraft-main-drift-868adca5d-20261215.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
+(3) Wire `COLLAB_CABINET_URL` in the cabinet runbook and document the staging endpoint a
+reference names.

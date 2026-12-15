@@ -1323,7 +1323,8 @@ by reference if the cabinet's limit moves.
   (parents `a0b59663b` + `4f5741bb7`, `--no-ff`, no conflicts). The stream is math bold in
   equations, right-to-left tables (borders, floating right edge, handle mirror) and conditional
   merge-rule recipient columns. `.github` tree, the `83724dbd` craft-live pin and `Cargo.lock`
-  are byte-identical before and after; `origin/main` is an ancestor (behind 0).
+  are byte-identical before and after; `origin/main` `c0913d990` is an ancestor (behind 0 at
+  merge time; remote has since moved to `dfa7e1ef5`, +2 commits #10535 — next drift).
 - **Flake fixed.** First gate failed at `seam::a_windows_text_operations_cross_the_cabinet_text_line`
   (`hello worl`, 2/10 isolated under load): a test race — the listener sends the structured edit
   and the text updates in separate frames, so `sync_crdt` can run before the text replay lands.

@@ -371,6 +371,25 @@ impl Session for CabinetSession {
             .map_err(|error| commit_refusal(error, file))
     }
 
+    fn commit_reference(&mut self, expected: Option<&str>, reference: &str, size: usize) -> Result<Committed, CommitRefusal> {
+        if !self.role.may_commit() {
+            let detail = if self.role.may_edit() { "an editor writes but does not commit" } else { "a viewer does not commit" };
+            return Err(CommitRefusal::new(CommitRefusalCode::ReadOnly, detail));
+        }
+        let client = self.client.as_mut().ok_or_else(|| CommitRefusal::new(CommitRefusalCode::Refused, "the handle has not joined a room"))?;
+        client.commit_reference(expected, reference, size).map(|committed| Committed { version: committed.version, etag: committed.etag }).map_err(
+            |error| {
+                // No file bytes crossed this path: leave the conflict's copy to the window that
+                // built the file, so it can still hand it back as the owner's copy.
+                let mut refusal = commit_refusal(error, &[]);
+                if refusal.code == CommitRefusalCode::Conflict {
+                    refusal.copy = None;
+                }
+                refusal
+            },
+        )
+    }
+
     fn lease(&self) -> Option<Lease> {
         let client = self.client.as_ref()?;
         let session = client.lease_session()?.to_owned();

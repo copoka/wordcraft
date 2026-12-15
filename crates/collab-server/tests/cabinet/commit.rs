@@ -147,6 +147,116 @@ fn a_file_larger_than_one_frame_commits_in_chunks() {
     stop(&state, addr, handle);
 }
 
+#[test]
+fn a_large_file_commits_by_reference_without_carrying_bytes() {
+    let (base, seen, http) = http_cabinet(vec![(200, r#"{"version":2,"etag":"2"}"#.to_owned())]);
+    let sink = HttpCabinetSink::new(&base).expect("the callback URL parses");
+    let (state, addr, handle) = start_with_sink(temp_dir(), Arc::new(sink));
+    let mut alice = Endpoint::new(addr, DOC, ticket(LiveRole::Edit, "alice")).join("alice").expect("alice joins");
+
+    // A file over the inline total travels as a reference and a length only; no bytes cross the
+    // room or the callback body.
+    let size = frame::MAX_COMMIT_TOTAL + 4 * 1024 * 1024;
+    let reference = "https://cabinet.example/api/v1/files/cabinet-doc/staging/ref-7";
+    let committed = alice.commit_reference(None, reference, size).expect("the cabinet takes a commit by reference");
+    assert_eq!(committed.version, 2);
+    assert_eq!(committed.etag, "2");
+
+    // The inline path over the total refuses explicitly and names the reference path.
+    let oversized = vec![0u8; frame::MAX_COMMIT_TOTAL + 1];
+    let refused = alice.commit(None, &oversized).expect_err("an inline commit over the total is refused");
+    assert!(
+        matches!(&refused, wordcraft_collab_client::ClientError::Refused { code, detail } if code == "too_large" && detail.contains("by reference")),
+        "the refusal names the reference path: {refused}"
+    );
+
+    http.join().expect("the callback thread");
+    let declared = size.to_string();
+    let requests = seen.lock().expect("lock");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "PUT");
+    assert_eq!(requests[0].target, "/api/v1/files/cabinet-doc/content");
+    assert_eq!(requests[0].header("x-wordcraft-reference"), Some(reference));
+    assert_eq!(requests[0].header("x-wordcraft-reference-size"), Some(declared.as_str()));
+    assert_eq!(requests[0].header("content-length"), Some("0"));
+    assert_eq!(requests[0].header("if-match"), None);
+    assert!(requests[0].body.is_empty(), "no file bytes cross the room or the callback body");
+    stop(&state, addr, handle);
+}
+
+#[test]
+fn a_window_commits_by_reference_and_a_conflict_keeps_its_copy() {
+    let (base, seen, http) = http_cabinet(vec![(200, r#"{"version":2,"etag":"2"}"#.to_owned()), (409, "the cabinet holds version 5".to_owned())]);
+    let sink = HttpCabinetSink::new(&base).expect("the callback URL parses");
+    let (state, addr, handle) = start_with_sink(temp_dir(), Arc::new(sink));
+    let base_doc = document("hello");
+    let mut alice = attach(addr, "alice", Role::Owner, &base_doc);
+    let block = alice.ids.id_at(0).expect("the paragraph has an id");
+    alice.submit(Edit::InsertText { block, at: 5, text: " world".into() }).expect("alice types");
+
+    let reference = "https://cabinet.example/staging/ref-7";
+    let committed = alice.commit_by_reference(reference).expect("the cabinet takes the reference");
+    assert_eq!(committed.version, 2);
+    assert_eq!(alice.cabinet_etag(), Some("2"));
+
+    alice.submit(Edit::InsertText { block, at: 11, text: " again".into() }).expect("alice types on");
+    let next = "https://cabinet.example/staging/ref-8";
+    let refused = alice.commit_by_reference(next).expect_err("the cabinet did not take the stale etag");
+    assert_eq!(refused.code, CommitRefusalCode::Conflict);
+    let copy = refused.copy.expect("the window's own file comes back as the copy");
+    let copy = wordcraft_docx::read(&copy).expect("the copy is a .docx");
+    assert_eq!(copy.plain_text(StoryRef::Body), "hello world again", "the copy is the room as it stands");
+    assert_eq!(alice.cabinet_etag(), Some("2"), "a refused commit leaves the etag the window has");
+
+    http.join().expect("the callback thread");
+    let requests = seen.lock().expect("lock");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].header("x-wordcraft-reference"), Some(reference));
+    assert_eq!(requests[0].header("if-match"), None);
+    assert_eq!(requests[1].header("x-wordcraft-reference"), Some(next));
+    assert_eq!(requests[1].header("if-match"), Some("2"));
+    assert!(requests.iter().all(|request| request.body.is_empty()), "no reference commit inlines the file");
+    stop(&state, addr, handle);
+}
+
+#[test]
+fn a_commit_by_reference_without_a_capable_cabinet_is_refused_unavailable() {
+    let cabinet = MemoryCabinet::new();
+    let (state, addr, handle) = start_with_sink(temp_dir(), Arc::new(cabinet.clone()));
+    let base = document("hello");
+    let mut alice = attach(addr, "alice", Role::Owner, &base);
+    let refused = alice.commit_by_reference("https://cabinet.example/staging/ref-1").expect_err("the store cannot resolve a reference");
+    assert_eq!(refused.code, CommitRefusalCode::Unavailable);
+    assert!(refused.detail.contains("reference"), "the refusal names the reference path: {}", refused.detail);
+    assert_eq!(cabinet.version(), 1, "a refused reference commit stores nothing");
+    stop(&state, addr, handle);
+}
+
+#[test]
+fn a_reference_commit_maps_an_unavailable_callback_explicitly() {
+    let (base, _seen, http) = http_cabinet(vec![(410, "the staged reference expired".to_owned()), (503, "down".to_owned())]);
+    let sink = HttpCabinetSink::new(&base).expect("the callback URL parses");
+    let (state, addr, handle) = start_with_sink(temp_dir(), Arc::new(sink));
+    let mut alice = Endpoint::new(addr, DOC, ticket(LiveRole::Edit, "alice")).join("alice").expect("alice joins");
+    let reference = "https://cabinet.example/staging/ref-1";
+
+    let expired = alice.commit_reference(None, reference, 17 * 1024 * 1024).expect_err("410 is unavailable");
+    match &expired {
+        wordcraft_collab_client::ClientError::Refused { code, detail } => {
+            assert_eq!(code, "unavailable");
+            assert!(detail.contains("staged reference expired"), "the cabinet's reason reaches the window: {detail}");
+        }
+        other => unreachable!("expected a refusal, got {other:?}"),
+    }
+    let down = alice.commit_reference(None, reference, 17 * 1024 * 1024).expect_err("503 is unavailable");
+    assert!(
+        matches!(&down, wordcraft_collab_client::ClientError::Refused { code, .. } if code == "unavailable"),
+        "a down callback refuses explicitly: {down}"
+    );
+    http.join().expect("the callback thread");
+    stop(&state, addr, handle);
+}
+
 /// One request the test cabinet's HTTP callback received.
 struct HttpRequest {
     method: String,

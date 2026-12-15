@@ -293,6 +293,28 @@ impl Room {
     /// refused `lease`; a lease silent for [`LEASE_TTL`] is taken by the next commit. An accepted
     /// commit answers the cabinet's `{version, etag}`; the room journals nothing.
     pub fn commit(&self, cabinet: &str, expected: Option<&str>, file: &[u8], sink: &dyn CommitSink) -> Result<Committed, (String, String)> {
+        self.take_lease(cabinet)?;
+        sink.commit(self.document.as_str(), file, expected).map_err(|failure| (failure.wire_code().to_owned(), failure.detail))
+    }
+
+    /// Commit the room's file by reference: the window staged the `.docx` with the cabinet and
+    /// sends its reference and length; the listener builds no file and hands the reference to the
+    /// sink. The lease check is the same as an inline commit.
+    pub fn commit_reference(
+        &self,
+        cabinet: &str,
+        expected: Option<&str>,
+        reference: &str,
+        size: usize,
+        sink: &dyn CommitSink,
+    ) -> Result<Committed, (String, String)> {
+        self.take_lease(cabinet)?;
+        sink.commit_reference(self.document.as_str(), reference, size, expected).map_err(|failure| (failure.wire_code().to_owned(), failure.detail))
+    }
+
+    /// Take (or refresh) the document's lease for `cabinet`, broadcasting a handoff only when the
+    /// holder changes.
+    fn take_lease(&self, cabinet: &str) -> Result<(), (String, String)> {
         let taken = {
             let mut lease = self.lock_lease();
             match lease.as_mut() {
@@ -317,7 +339,7 @@ impl Room {
         if taken {
             self.broadcast(&ServerMsg::Lease { session: Some(cabinet.to_owned()) }, None);
         }
-        sink.commit(self.document.as_str(), file, expected).map_err(|failure| (failure.wire_code().to_owned(), failure.detail))
+        Ok(())
     }
 
     /// Replace this session's ephemeral state and tell every other peer.

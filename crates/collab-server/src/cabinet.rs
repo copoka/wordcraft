@@ -68,6 +68,13 @@ impl CommitFailure {
 /// [`CommitFailureCode::Conflict`] and stores nothing.
 pub trait CommitSink: Send + Sync {
     fn commit(&self, document: &str, file: &[u8], expected: Option<&str>) -> Result<Committed, CommitFailure>;
+
+    /// Commit the document from a reference the cabinet issued for a file the window staged
+    /// there. The default refuses `unavailable`: a sink that has no way to resolve a reference
+    /// must say so, never accept and store nothing.
+    fn commit_reference(&self, _document: &str, _reference: &str, _size: usize, _expected: Option<&str>) -> Result<Committed, CommitFailure> {
+        Err(CommitFailure::new(CommitFailureCode::Unavailable, "the cabinet commit callback does not accept a commit by reference"))
+    }
 }
 
 /// A listener with no cabinet behind it: every commit is `unavailable`, and nothing is stored.
@@ -76,6 +83,10 @@ pub struct RefusingSink;
 impl CommitSink for RefusingSink {
     fn commit(&self, _document: &str, _file: &[u8], _expected: Option<&str>) -> Result<Committed, CommitFailure> {
         Err(CommitFailure::new(CommitFailureCode::Unavailable, "the listener has no cabinet commit callback configured"))
+    }
+
+    fn commit_reference(&self, _document: &str, _reference: &str, _size: usize, _expected: Option<&str>) -> Result<Committed, CommitFailure> {
+        Err(CommitFailure::new(CommitFailureCode::Unavailable, "the listener has no cabinet commit callback configured for a reference"))
     }
 }
 
@@ -196,7 +207,14 @@ impl HttpCabinetSink {
     }
 
     /// One `PUT` exchange: the status and the answer body.
-    fn exchange(&self, target: &str, body: &[u8], expected: Option<&str>) -> Result<(u16, Vec<u8>), CommitFailure> {
+    fn exchange(
+        &self,
+        target: &str,
+        body: &[u8],
+        expected: Option<&str>,
+        content_type: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> Result<(u16, Vec<u8>), CommitFailure> {
         let addresses: Vec<_> = (self.host.as_str(), self.port)
             .to_socket_addrs()
             .map_err(|error| CommitFailure::new(CommitFailureCode::Unavailable, format!("the cabinet callback address does not resolve: {error}")))?
@@ -219,12 +237,16 @@ impl HttpCabinetSink {
         socket.set_read_timeout(Some(self.timeout)).map_err(unavailable)?;
         socket.set_write_timeout(Some(self.timeout)).map_err(unavailable)?;
         let host_header = if self.port == 80 { self.host.clone() } else { format!("{}:{}", self.host, self.port) };
-        let mut head = format!(
-            "PUT {target} HTTP/1.1\r\nHost: {host_header}\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\nContent-Length: {}\r\n",
-            body.len()
-        );
+        let mut head = format!("PUT {target} HTTP/1.1\r\nHost: {host_header}\r\n");
+        if let Some(content_type) = content_type {
+            head.push_str(&format!("Content-Type: {content_type}\r\n"));
+        }
+        head.push_str(&format!("Content-Length: {}\r\n", body.len()));
         if let Some(expected) = expected {
             head.push_str(&format!("If-Match: {expected}\r\n"));
+        }
+        for (name, value) in extra {
+            head.push_str(&format!("{name}: {value}\r\n"));
         }
         head.push_str("Connection: close\r\n\r\n");
         socket.write_all(head.as_bytes()).map_err(unavailable)?;
@@ -297,11 +319,10 @@ impl HttpCabinetSink {
     }
 }
 
-impl CommitSink for HttpCabinetSink {
-    fn commit(&self, document: &str, file: &[u8], expected: Option<&str>) -> Result<Committed, CommitFailure> {
-        let target = format!("{}/{}/content", self.base_path, percent_encode(document));
-        let (status, body) = self.exchange(&target, file, expected)?;
-        let detail = || answer_detail(&body);
+impl HttpCabinetSink {
+    /// What a callback status means as the window's refusal vocabulary.
+    fn answer(status: u16, body: &[u8]) -> Result<Committed, CommitFailure> {
+        let detail = || answer_detail(body);
         match status {
             200 | 201 => {
                 #[derive(Deserialize)]
@@ -309,7 +330,7 @@ impl CommitSink for HttpCabinetSink {
                     version: u64,
                     etag: String,
                 }
-                let answer: Answer = serde_json::from_slice(&body).map_err(|error| {
+                let answer: Answer = serde_json::from_slice(body).map_err(|error| {
                     CommitFailure::new(CommitFailureCode::Refused, format!("the cabinet's commit answer is not {{version, etag}}: {error}"))
                 })?;
                 Ok(Committed { version: answer.version, etag: answer.etag })
@@ -317,9 +338,40 @@ impl CommitSink for HttpCabinetSink {
             409 => Err(CommitFailure::new(CommitFailureCode::Conflict, format!("the cabinet answered 409 Conflict: {}", detail()))),
             401 | 403 => Err(CommitFailure::new(CommitFailureCode::Unauthorized, format!("the cabinet answered {status}: {}", detail()))),
             413 => Err(CommitFailure::new(CommitFailureCode::TooLarge, format!("the cabinet answered 413: {}", detail()))),
+            410 | 415 => {
+                Err(CommitFailure::new(CommitFailureCode::Unavailable, format!("the cabinet cannot take the commit ({status}): {}", detail())))
+            }
             500..=599 => Err(CommitFailure::new(CommitFailureCode::Unavailable, format!("the cabinet answered {status}: {}", detail()))),
             other => Err(CommitFailure::new(CommitFailureCode::Refused, format!("the cabinet answered {other}: {}", detail()))),
         }
+    }
+}
+
+/// The content type of the `.docx` the callback receives inline.
+const DOCX_CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+impl CommitSink for HttpCabinetSink {
+    fn commit(&self, document: &str, file: &[u8], expected: Option<&str>) -> Result<Committed, CommitFailure> {
+        let target = format!("{}/{}/content", self.base_path, percent_encode(document));
+        let (status, body) = self.exchange(&target, file, expected, Some(DOCX_CONTENT_TYPE), &[])?;
+        HttpCabinetSink::answer(status, &body)
+    }
+
+    fn commit_reference(&self, document: &str, reference: &str, size: usize, expected: Option<&str>) -> Result<Committed, CommitFailure> {
+        if reference.is_empty()
+            || reference.len() > wordcraft_collab_wire::frame::MAX_COMMIT_REFERENCE
+            || reference.bytes().any(|byte| !(0x21..=0x7e).contains(&byte))
+        {
+            return Err(CommitFailure::new(
+                CommitFailureCode::Refused,
+                format!("the commit reference must be 1..={} visible ASCII bytes", wordcraft_collab_wire::frame::MAX_COMMIT_REFERENCE),
+            ));
+        }
+        let target = format!("{}/{}/content", self.base_path, percent_encode(document));
+        let size = size.to_string();
+        let extra = [("X-Wordcraft-Reference", reference), ("X-Wordcraft-Reference-Size", size.as_str())];
+        let (status, body) = self.exchange(&target, &[], expected, None, &extra)?;
+        HttpCabinetSink::answer(status, &body)
     }
 }
 

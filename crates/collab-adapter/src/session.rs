@@ -657,6 +657,27 @@ impl DocSession {
         Ok(committed)
     }
 
+    /// Commit the room's `.docx` by reference: the window already staged the file with the
+    /// cabinet and hands over the cabinet's opaque `reference`; no file bytes cross the room.
+    /// The file is built here only so a `409` conflict can still return it as the owner's copy.
+    pub fn commit_by_reference(&mut self, reference: &str) -> Result<Committed, CommitRefusal> {
+        if !self.role.may_commit() {
+            let detail = if self.role.may_edit() { "an editor writes but does not commit" } else { "a viewer does not commit" };
+            return Err(CommitRefusal::new(CommitRefusalCode::ReadOnly, detail));
+        }
+        let file = wordcraft_docx::write(&self.doc)
+            .map_err(|error| CommitRefusal::new(CommitRefusalCode::Unavailable, format!("the window could not build the file: {error}")))?;
+        let committed = match self.transport.commit_reference(self.cabinet_etag.as_deref(), reference, file.len()) {
+            Ok(committed) => committed,
+            Err(refusal) if refusal.code == CommitRefusalCode::Conflict && refusal.copy.is_none() => {
+                return Err(CommitRefusal::conflict(refusal.detail, file));
+            }
+            Err(refusal) => return Err(refusal),
+        };
+        self.cabinet_etag = Some(committed.etag.clone());
+        Ok(committed)
+    }
+
     /// The etag the next commit is checked against, once a commit has been accepted here.
     pub fn cabinet_etag(&self) -> Option<&str> {
         self.cabinet_etag.as_deref()

@@ -30,8 +30,13 @@ pub const MAX_COMMIT_FILE: usize = MAX_FRAME / 4 * 3 - 4096;
 pub const MAX_COMMIT_CHUNK: usize = MAX_COMMIT_FILE;
 
 /// The largest `.docx` a chunked commit may carry in total. The listener bounds the assembly buffer
-/// by this; a larger file is refused `too_large` before a chunk is kept.
+/// by this; a larger file is carried by reference (`ClientMsg::CommitRef`) through the cabinet
+/// instead of inline, or refused `too_large` when no reference is given.
 pub const MAX_COMMIT_TOTAL: usize = 16 * 1024 * 1024;
+
+/// The longest reference a commit by reference may carry: visible ASCII only, so it is safe as a
+/// header value to the cabinet's callback.
+pub const MAX_COMMIT_REFERENCE: usize = 2048;
 
 /// The `101` answer to a client's upgrade request. The method, path and headers were checked.
 pub fn upgrade_response(key: &str) -> String {
@@ -176,6 +181,15 @@ pub enum ClientMsg {
     },
     /// The last frame of a chunked commit: the assembled file must be the declared total.
     CommitEnd,
+    /// Commit the room's `.docx` by reference instead of inline: `reference` is the cabinet's own
+    /// opaque link to the staged file and `size` its byte length. No file bytes cross the room;
+    /// the listener hands the reference to the cabinet callback. A sink that cannot resolve a
+    /// reference refuses `unavailable` explicitly.
+    CommitRef {
+        expected: Option<String>,
+        reference: String,
+        size: usize,
+    },
     Presence {
         kind: String,
         payload: String,

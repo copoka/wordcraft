@@ -397,6 +397,22 @@ fn dispatch(reader: &mut BufReader<Stream>, state: &Arc<AppState>, connection: &
             }
             return finish_commit(reader, state, connection, pending.expected.as_deref(), &pending.bytes);
         }
+        ClientMsg::CommitRef { expected, reference, size } => {
+            if connection.commit.is_some() {
+                refuse(reader.get_mut(), "malformed", "a commit is already in progress on this connection", state)?;
+                return Ok(true);
+            }
+            if reference.is_empty() || reference.len() > frame::MAX_COMMIT_REFERENCE || reference.bytes().any(|byte| !(0x21..=0x7e).contains(&byte)) {
+                refuse(
+                    reader.get_mut(),
+                    "malformed",
+                    &format!("the commit reference must be 1..={} visible ASCII bytes", frame::MAX_COMMIT_REFERENCE),
+                    state,
+                )?;
+                return Ok(true);
+            }
+            return finish_commit_reference(reader, state, connection, expected.as_deref(), reference, *size);
+        }
         _ => {}
     }
     let result = match message {
@@ -411,7 +427,11 @@ fn dispatch(reader: &mut BufReader<Stream>, state: &Arc<AppState>, connection: &
             })
         }),
         // Handled above, before the connection-level answer.
-        ClientMsg::Commit { .. } | ClientMsg::CommitBegin { .. } | ClientMsg::CommitChunk { .. } | ClientMsg::CommitEnd => Ok(()),
+        ClientMsg::Commit { .. }
+        | ClientMsg::CommitBegin { .. }
+        | ClientMsg::CommitChunk { .. }
+        | ClientMsg::CommitEnd
+        | ClientMsg::CommitRef { .. } => Ok(()),
         ClientMsg::Presence { kind, payload } => {
             base64_decode(&payload).ok_or_else(|| ("malformed".to_owned(), "the presence payload is not base64".to_owned())).and_then(|payload| {
                 let peer = &connection.peer;
@@ -451,6 +471,32 @@ fn finish_commit(
         return Ok(true);
     }
     match connection.room.commit(&connection.cabinet, expected, file, state.sink()) {
+        Ok(committed) => {
+            let answer = ServerMsg::Committed { version: committed.version, etag: committed.etag };
+            write_message(reader.get_mut(), &answer, state).map(|()| true)
+        }
+        Err((code, detail)) => {
+            refuse(reader.get_mut(), &code, &detail, state)?;
+            Ok(true)
+        }
+    }
+}
+
+/// Hand a by-reference commit to the room's lease-checked commit and the cabinet's sink; no file
+/// bytes are assembled or stored here. The connection answers `Committed` or the sink's refusal.
+fn finish_commit_reference(
+    reader: &mut BufReader<Stream>,
+    state: &Arc<AppState>,
+    connection: &Connection,
+    expected: Option<&str>,
+    reference: &str,
+    size: usize,
+) -> io::Result<bool> {
+    if connection.role == Role::View {
+        refuse(reader.get_mut(), "read_only", "a viewer does not commit", state)?;
+        return Ok(true);
+    }
+    match connection.room.commit_reference(&connection.cabinet, expected, reference, size, state.sink()) {
         Ok(committed) => {
             let answer = ServerMsg::Committed { version: committed.version, etag: committed.etag };
             write_message(reader.get_mut(), &answer, state).map(|()| true)

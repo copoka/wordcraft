@@ -372,6 +372,14 @@ pub trait Session {
         self.commit(expected)
     }
 
+    /// Commit the room's `.docx` by reference: the window staged the file with the cabinet and
+    /// hands over the cabinet's opaque `reference` and its byte length `size`, so no file bytes
+    /// cross the room. A backend that cannot resolve a reference refuses
+    /// [`CommitRefusalCode::Unavailable`] rather than accepting and storing nothing.
+    fn commit_reference(&mut self, _expected: Option<&str>, _reference: &str, _size: usize) -> Result<Committed, CommitRefusal> {
+        Err(CommitRefusal::new(CommitRefusalCode::Unavailable, "this backend does not carry a commit by reference"))
+    }
+
     /// Which cabinet session holds the document, and whether it is this handle's. `None` before
     /// any writer has joined.
     fn lease(&self) -> Option<Lease>;

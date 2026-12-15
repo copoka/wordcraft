@@ -295,13 +295,17 @@ impl Client {
     /// belongs to another cabinet session answers `lease`; a cabinet that moved answers `conflict`
     /// and stores nothing. A file up to [`frame::MAX_COMMIT_FILE`] travels in one `Commit` frame;
     /// a larger file up to [`frame::MAX_COMMIT_TOTAL`] travels in begin/chunk/end frames, each
-    /// chunk at most [`frame::MAX_COMMIT_CHUNK`] bytes, and a file over the total is refused here
-    /// as `too_large` before anything is written.
+    /// chunk at most [`frame::MAX_COMMIT_CHUNK`] bytes. A file over the total is refused here as
+    /// `too_large`; stage it with the cabinet and call [`Client::commit_reference`] instead.
     pub fn commit(&mut self, expected: Option<&str>, file: &[u8]) -> Result<Committed, ClientError> {
         if file.len() > frame::MAX_COMMIT_TOTAL {
             return Err(ClientError::Refused {
                 code: "too_large".to_owned(),
-                detail: format!("the file is {} bytes and a commit carries at most {}", file.len(), frame::MAX_COMMIT_TOTAL),
+                detail: format!(
+                    "the file is {} bytes and an inline commit carries at most {}; carry it by reference instead",
+                    file.len(),
+                    frame::MAX_COMMIT_TOTAL
+                ),
             });
         }
         self.drain(SETTLE)?;
@@ -315,6 +319,28 @@ impl Client {
             }
             self.send(&ClientMsg::CommitEnd)?;
         }
+        self.await_commit()
+    }
+
+    /// Commit the room's `.docx` by reference: the window staged the file with the cabinet and
+    /// sends its opaque `reference` and byte length instead of the bytes. The room carries no
+    /// file payload; the listener hands the reference to the cabinet callback, which resolves it
+    /// or refuses `unavailable`. `expected` is the etag the last accepted commit returned.
+    pub fn commit_reference(&mut self, expected: Option<&str>, reference: &str, size: usize) -> Result<Committed, ClientError> {
+        if reference.is_empty() || reference.len() > frame::MAX_COMMIT_REFERENCE || reference.bytes().any(|byte| !(0x21..=0x7e).contains(&byte)) {
+            return Err(ClientError::Refused {
+                code: "malformed".to_owned(),
+                detail: format!("the commit reference must be 1..={} visible ASCII bytes", frame::MAX_COMMIT_REFERENCE),
+            });
+        }
+        self.drain(SETTLE)?;
+        let message = ClientMsg::CommitRef { expected: expected.map(str::to_owned), reference: reference.to_owned(), size };
+        self.send(&message)?;
+        self.await_commit()
+    }
+
+    /// Wait for the room's answer to a commit: the cabinet's version or a refusal.
+    fn await_commit(&mut self) -> Result<Committed, ClientError> {
         loop {
             let Some(message) = self.next(ANSWER_WAIT)? else {
                 return Err(ClientError::Timeout("the commit"));

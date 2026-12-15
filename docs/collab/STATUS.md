@@ -1315,3 +1315,32 @@ by reference if the cabinet's limit moves.
 fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
 (3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
 by reference if the cabinet's limit moves.
+
+### 5.128 `origin/main` `4f5741bb7` merged (2026-12-15, 00:2xZ)
+
+- **What moved.** Merge `origin/main` `4f5741bb7` (#10338/#10462/#10477/#10531, +16 commits
+  after `fad5d0021`, 16 files +1231/-154) into `collab/integration` as `4992160f1`
+  (parents `a0b59663b` + `4f5741bb7`, `--no-ff`, no conflicts). The stream is math bold in
+  equations, right-to-left tables (borders, floating right edge, handle mirror) and conditional
+  merge-rule recipient columns. `.github` tree, the `83724dbd` craft-live pin and `Cargo.lock`
+  are byte-identical before and after; `origin/main` is an ancestor (behind 0).
+- **Flake fixed.** First gate failed at `seam::a_windows_text_operations_cross_the_cabinet_text_line`
+  (`hello worl`, 2/10 isolated under load): a test race — the listener sends the structured edit
+  and the text updates in separate frames, so `sync_crdt` can run before the text replay lands.
+  `7a9793d8d` adds deadline waits after every structured sync in the cabinet seam tests
+  (single test 0/15, `--test cabinet` 5/5, fmt ok).
+- **Gate** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `7a9793d8d`: fmt, clippy, test (7604 run,
+  7604 passed, 8 skipped — 27 more than §5.127), i18n-report, language, doctest, assets, layers
+  and wasm green (`.craft/artifacts/20261214/wordcraft-gate-main-4f5741bb7.log`).
+- **Push.** FF `a0b59663b → 7a9793d8d` (merge + test fix + this docs commit) to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `origin/main` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261214/wordcraft-main-drift-4f5741bb7-20261214.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
+(3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
+by reference if the cabinet's limit moves.

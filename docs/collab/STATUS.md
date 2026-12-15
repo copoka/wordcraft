@@ -1421,3 +1421,28 @@ by reference if the cabinet's limit moves.
 fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
 (3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large file
 by reference if the cabinet's limit moves.
+
+### 5.132 `origin/main` `26fd9123a` merged (2026-12-15, 06:2xZ)
+
+- **What moved.** Merge `origin/main` `26fd9123a` (#3821 / `7fbd7282e`, +2 commits after
+  `f54327fba`, 4 files +68/-3) into `collab/integration` as `c5561b7bd` (parents `aa315314d` +
+  `26fd9123a`, `--no-ff`, no conflicts). The stream is tables: a file with no default table style
+  gives its tables no cell margins (reader change already in the craft-libs pin since `#6886`;
+  this adds the test `no_default_table_style_means_no_cell_margins`, parity and roadmap rows).
+  `.github` tree, the `83724dbd` craft-live pin and `Cargo.lock` are byte-identical before and
+  after; `origin/main` is an ancestor (behind 0).
+- **Gate** (host `agents`, direct ssh, env as §5.109, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`). Full `cargo xtask ci` 9/9 on `c5561b7bd`: fmt, clippy, test
+  (7641 tests, 8 skipped — 1 more than §5.131), i18n-report, language, doctest, assets,
+  layers and wasm green (`.craft/artifacts/20261215/wordcraft-gate-main-26fd9123a.log`).
+- **Push.** FF `aa315314d → c5561b7bd` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `26fd9123a` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261215/wordcraft-main-drift-26fd9123a-20261215.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
+(3) Point the deployment at `COLLAB_CABINET_URL` in the cabinet's runbook, or carry a large
+file by reference if the cabinet's limit moves.

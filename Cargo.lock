@@ -8943,6 +8943,7 @@ dependencies = [
  "wordcraft-collab-client",
  "wordcraft-collab-wire",
  "wordcraft-doc",
+ "wordcraft-docx",
 ]
 
 [[package]]

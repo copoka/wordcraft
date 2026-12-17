@@ -1669,3 +1669,31 @@ the runbook.
 fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
 2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
 the runbook.
+
+### 5.141 `origin/main` `d04d2cdf7` merged (2026-12-17, 23:5xZ)
+
+- **What moved.** `origin/main` `d04d2cdf7d0cf1e34c350cb62099ad25c25f9929` (#11196, #11161,
+  #11157, #11144, #11137, #11084, #11082, #11078, #11050, #11077, #11063, #11156, #11160,
+  #7802, #11100, #6739, #11064, #11068, #11066, #10893, #7869; +24 commits after `f56afdcc8`:
+  engine paste-in-cell, revision join, refused references; layout paragraph lines and table flow;
+  ui-egui inspector/ribbon/ink/objects; parity docs and progress notes; 28 files +1033/−108)
+  merged `--no-ff` into `collab/integration` as `74e900725` (parents `6a2daa055` + `d04d2cdf7`,
+  no conflicts, `merge-tree` rc=0). `.github` tree kept at truth (0-file diff), `craft-live` pin
+  stays `83724dbd` (2 occurrences in `Cargo.lock`), `Cargo.lock` unchanged and
+  `cargo metadata --locked --offline` resolves on the host, `origin/main` is an ancestor.
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on
+  `74e900725` (`RC=0`): fmt, clippy, test (7924 tests run, 7924 passed, 9 skipped — 21 more run
+  than §5.140), i18n-report, language, doctest, assets, layers, wasm
+  (`.craft/artifacts/20261217/wordcraft-gate-main-d04d2cdf7.log`).
+- **Push.** FF `6a2daa055 → 74e900725` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `d04d2cdf7` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261217/wordcraft-main-drift-d04d2cdf7-20261217.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
+2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
+the runbook.

@@ -1067,3 +1067,61 @@ behind `HttpCabinetSink` is the contract that makes it work.
 fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by 2026-12-19).
 (3) Point the cabinet's runbook at `COLLAB_CABINET_URL` so the deployed listener dials its staging
 endpoint instead of the refusing default.
+
+## Cabinet deployment runbook (2026-12-17)
+
+The operator steps that put a `wordcraft-collab-server` in front of a cabinet's staging endpoint.
+The endpoint contract is the one above; this section is how a deployment is configured, checked
+and diagnosed.
+
+1. **Serve the staging endpoint.** Before starting the listener, the cabinet side must answer
+   `PUT {base}/{document}/content` (`{document}` percent-encoded by the sink; `base` is the
+   file-content root, e.g. `http://host:port/api/v1/files`). Inline commit: request body is the
+   `.docx`, `Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document`.
+   Reference commit: **empty** body with `X-Wordcraft-Reference` (1..=2048 visible ASCII bytes,
+   `0x21..=0x7e`, `MAX_COMMIT_REFERENCE`) and `X-Wordcraft-Reference-Size` (`{size}` decimal).
+   Both carry `If-Match: {expected}` when the window holds an etag and omit it when it does not;
+   the cabinet must refuse a stale etag with `409` and store nothing.
+2. **Configure the listener.** Environment read by `wordcraft-collab-server` (`Config::from_env`):
+   `COLLAB_JWT_SECRET` (HS256, required, non-empty), `COLLAB_BIND` (default `127.0.0.1:8087`),
+   `COLLAB_DATA_DIR` (default `collab-data`), `COLLAB_MAX_ROOMS`/`COLLAB_MAX_PEERS`, the TLS pair
+   `COLLAB_TLS_CERT` + `COLLAB_TLS_KEY` (both or neither), and
+   `COLLAB_CABINET_URL=http://host[:port]/path` — the callback root the cabinet endpoint in step 1
+   is mounted under. The sink speaks plain `http://` only (no `https://`, no credentials in the
+   URL); put TLS on the socket via the cert/key pair and terminate a proxy in front of the
+   callback if the cabinet requires TLS. An unset or empty `COLLAB_CABINET_URL` keeps
+   `RefusingSink`: every commit answers `unavailable` and nothing is stored. A malformed URL
+   (non-`http://` scheme, no host, non-numeric port, unclosed IPv6 bracket) prints
+   `wordcraft-collab-server: COLLAB_CABINET_URL: {message}` on stderr and exits with status **2**;
+   the same exit 2 is used for a missing/empty secret, a one-sided TLS pair and a failed bind.
+3. **Verify before inviting editors.** Start the process, check `GET /healthz` (`200` JSON:
+   `status`, `rooms`, `peers`, `journalRecords`, `journalBytes`, `uptimeMs`) and `GET /metrics`
+   (Prometheus text; no ticket, payload or actor name). Open a room, take the document lease and
+   commit a small `.docx`: with `COLLAB_CABINET_URL` set the cabinet must receive the `PUT` and
+   answer `200`/`201` with `{"version": N, "etag": "..."}`, and `409` with a stale `If-Match` must
+   leave the cabinet's bytes untouched. Without the variable a commit must come back `unavailable`
+   — that is the refusing default, not a fault.
+4. **Response map** (`HttpCabinetSink::answer`; identical for inline and reference commits):
+
+   | Status / outcome | Sink result | Wire code | Window behaviour |
+   |---|---|---|---|
+   | `200`/`201` with `{version, etag}` | `Committed` | accepted | adopts the etag |
+   | `409` (stale `If-Match`) | `Conflict` | `conflict` | keeps its `.docx` copy and the etag it holds |
+   | `401`/`403` | `Unauthorized` | `unauthorized` | retrying cannot help; check the proxy/cabinet auth |
+   | `413` | `TooLarge` | `too_large` | commit refused as too large |
+   | `410`/`415` | `Unavailable` | `unavailable` | reference/route gone or type unsupported; retry later |
+   | `5xx`, unreachable, timeout (30 s) | `Unavailable` | `unavailable` | retry with the same expected etag |
+   | any other status, unreadable `200` body, bad HTTP | `Refused` | `cabinet_refused` | check the endpoint |
+
+   The cabinet's reason is trimmed and carried at most 240 characters; the sink never stores
+   anything itself.
+5. **Diagnose.** `409` loop → the cabinet is moving the file independently or the window's etag
+   is stale. `401`/`403` → auth header/token missing on the callback. `410`/`415` → the staging
+   reference expired or the cabinet does not accept references yet (a sink without reference
+   support refuses `unavailable`). Connection refused or the 30 s timeout → `COLLAB_CABINET_URL`
+   points at the wrong host/port or the cabinet is down; verify the base URL ends in the path that
+   `{document}/content` is mounted under. Listener exits immediately → stderr names the variable
+   (`COLLAB_JWT_SECRET`, `COLLAB_CABINET_URL`, TLS pair) and it is exit 2.
+
+**Next.** Keep `#10743`/`#7747`/`#10081` mergeable; new `origin/main` drift keeps merge → gate →
+fork push. Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by 2026-12-19).

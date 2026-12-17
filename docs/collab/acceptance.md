@@ -66,11 +66,13 @@ copy, `401`/`403` `Unauthorized`, `413` `TooLarge`; `410`/`415`, `5xx` and an un
 map to `Unavailable`. Deployment: `wordcraft-collab-server` installs the callback from
 `COLLAB_CABINET_URL` (`crates/collab-server/src/main.rs`); without the variable `RefusingSink`
 refuses every commit `unavailable`. The contract lives in `adapter-increment.md`, "Cabinet
-deployment: the staging endpoint a reference names".
+deployment: the staging endpoint a reference names"; the operator steps (endpoint, env vars,
+verification, response map, diagnosis) are in its "Cabinet deployment runbook (2026-12-17)".
 
 ## Next
 
 Keep `#10743`/`#7747`/`#10081` mergeable; re-run this audit whenever the truth head moves or a
 TASK section gains new evidence. Re-pin `craft-live` on the craft-libs merge, and carry the §7
-server line to truth when the RFC-0020 path asks for it. Point the cabinet's deployment runbook at
+server line to truth when the RFC-0020 path asks for it. The cabinet deployment runbook is in
+`adapter-increment.md`, "Cabinet deployment runbook (2026-12-17)": point the listener at
 `COLLAB_CABINET_URL` and serve the staging endpoint above.

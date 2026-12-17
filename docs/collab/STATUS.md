@@ -1532,3 +1532,29 @@ reference names.
 **Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
 fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
 (3) Point the cabinet's deployment runbook at `COLLAB_CABINET_URL` and serve the staging endpoint.
+
+### 5.136 `origin/main` `0d2bc6992` merged (2026-12-17, 15:0xZ)
+
+- **What moved.** Merge `origin/main` `0d2bc6992` (#7915 wordcraft-cli follows RFC-0018: clap
+  args, `run(args, out, err)`, packaged completions and man pages; +330 commits after
+  `366d672a1`, 191 files +17348/-3030 into truth: `crates/ui-egui` 43, `crates/engine` 37,
+  `crates/layout` 18, `apps/wordcraft-cli` 17, `Cargo.toml`/`Cargo.lock` clap deps) into
+  `collab/integration` as `932de22cd` (parents `ff80b78ee` + `0d2bc6992`, `--no-ff`, no
+  conflicts). `.github` kept at truth tree (`0d8227ef8c`; main's `cache-prune.yml` not taken),
+  `Cargo.lock` keeps the `83724dbd` craft-live pin, no craft-* manifest change; `origin/main`
+  is an ancestor (behind 0).
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`, `CARGO_BUILD_JOBS=4`,
+  `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on `932de22cd` (`RC=0`):
+  fmt, clippy, test (7850 tests run, 7850 passed, 9 skipped — 197 more run than §5.135),
+  i18n-report, language, doctest, assets, layers and wasm green
+  (`.craft/artifacts/20261217/wordcraft-gate-main-0d2bc6992.log`).
+- **Push.** FF `ff80b78ee → 932de22cd` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `0d2bc6992` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261217/wordcraft-main-drift-0d2bc6992-20261217.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when `#8139`/`#8201` moves the head (by 2026-12-19).
+(3) Point the cabinet's deployment runbook at `COLLAB_CABINET_URL` and serve the staging endpoint.

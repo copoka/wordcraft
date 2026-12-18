@@ -1697,3 +1697,29 @@ the runbook.
 fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
 2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
 the runbook.
+
+### 5.142 `origin/main` `c9e5708fd` merged (2026-12-18, 00:2xZ)
+
+- **What moved.** `origin/main` `c9e5708fd3a6ac8c98d93ee6c6b94d77be360f7a` (#11142, #11147,
+  #11139, #11083, #7440, #7468, #11138, #10000; +11 commits after `d04d2cdf7`: engine paste
+  Merge Formatting, layout float anchor, ui-egui Read Mode column, pdf tagged reading order;
+  13 files +268/−33) merged `--no-ff` into `collab/integration` as `3f2f87a19` (parents
+  `38a3e43e0` + `c9e5708fd`, no conflicts, `merge-tree` rc=0). `.github` kept at truth tree
+  (0-file diff), `craft-live` pin stays `83724dbd` (2 occurrences in `Cargo.lock` unchanged),
+  `cargo metadata --locked --offline` resolves on the host, `origin/main` is an ancestor.
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on
+  `3f2f87a19` (`RC=0`): fmt, clippy, test (7927 tests run, 7927 passed, 9 skipped — 3 more
+  run than §5.141), i18n-report, language, doctest, assets, layers and wasm
+  (`.craft/logs/wordcraft-gate-main-c9e5708fd.log`).
+- **Push.** FF `38a3e43e0 → 3f2f87a19` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `c9e5708fd` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261218/wordcraft-main-drift-c9e5708fd-20261218.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
+2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
+the runbook.

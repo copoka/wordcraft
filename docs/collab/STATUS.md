@@ -1723,3 +1723,29 @@ the runbook.
 fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
 2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
 the runbook.
+
+### 5.143 `origin/main` `18033464e` / `b72b15cac` merged (2026-12-18, 00:3xZ)
+
+- **What moved.** `origin/main` `18033464e` (#11149; +12 commits after `c9e5708fd`, then
+  `b72b15cac` = PR #11154 on launch day, +19 commits total: layout table start-need/merge
+  alignment, validate scan/recording/package, ui-egui tracked style balloons, engine review
+  changes; 16 files +446/−93) merged `--no-ff` into `collab/integration` as `e7b419a8d`
+  (parents `6ea92561c` + `b72b15cac`, no conflicts, `merge-tree` rc=0). `.github` kept at
+  truth tree (0-file diff), `craft-live` pin stays `83724dbd` (2 occurrences in `Cargo.lock`
+  unchanged), `Cargo.lock` unchanged, `origin/main` is an ancestor.
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on
+  `e7b419a8d` (`RC=0`): fmt, clippy, test (7939 tests run, 7939 passed, 9 skipped — 12 more
+  run than §5.142), i18n-report, language, doctest, assets, layers and wasm
+  (`.craft/logs/wordcraft-gate-main-18033464e-20261218.log`).
+- **Push.** FF `6ea92561c → e7b419a8d` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `b72b15cac` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261218/wordcraft-main-drift-18033464e-20261218.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
+2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
+the runbook.

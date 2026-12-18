@@ -1961,3 +1961,29 @@ the runbook.
 fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
 2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
 the runbook.
+
+### 5.152 `origin/main` `c115da240` merged (2026-12-18, 16:xxZ)
+
+- **What moved.** `origin/main` `c115da240` (+2 после `2ed0e9370`: Merge #11413 и
+  `33baab6a6` «Test typing right after a page break, from Ctrl+Enter and the ribbon
+  (#11180)», 2 файла +47: `crates/ui-egui/src/keys/tests.rs`,
+  `crates/ui-egui/src/ribbon/tests.rs`) merged `--no-ff` into `collab/integration` as
+  `3bcab216f` (parents `8375c4d90` + `c115da240`, no conflicts, `merge-tree` rc=0).
+  `.github` kept at truth tree (0-file diff), `Cargo.lock` unchanged, `craft-live` pin
+  stays `83724dbd` (2 occurrences unchanged), `origin/main` is an ancestor.
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on
+  `3bcab216f` (`RC=0`): fmt, clippy, test (8078 run in main nextest + 1 separate i18n test
+  `untranslated_interface_text` = 8079 passed, 9 skipped), i18n-report, language, doctest,
+  assets, layers and wasm (`.craft/logs/wordcraft-gate-main-c115da240-20261218.log`).
+- **Push.** FF `8375c4d90 → 3bcab216f` (merge) plus this docs commit to
+  `copoka/wordcraft` `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`)
+  stay open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of
+  each head against `origin/main` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261218/wordcraft-main-drift-c115da240-20261218.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
+2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
+the runbook.

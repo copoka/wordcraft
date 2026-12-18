@@ -1909,3 +1909,29 @@ the runbook.
 fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
 2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
 the runbook.
+
+### 5.150 `origin/main` `359939a2d` merged (2026-12-18, 14:0xZ)
+
+- **What moved.** `origin/main` `359939a2d` (+33 после `c2cb25e1b`: merge #11390, #10749, #10740
+  и др. — validate DOCTYPE/entity/AlternateContent fixes, layout times-twin fontdb test
+  isolation, Zotero selection lookup, fontdb catalog/word changes; 21 files +1912/−166) merged
+  `--no-ff` into `collab/integration` as `704dc234b` (parents `8559290d5` + `359939a2d`, no
+  conflicts, `merge-tree` rc=0). `.github` kept at truth tree (0-file diff), `Cargo.lock`
+  unchanged, `craft-live` pin stays `83724dbd` (2 occurrences unchanged), `origin/main` is an
+  ancestor.
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`, `CARGO_BUILD_JOBS=4`,
+  `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on `704dc234b` (`RC=0`): fmt,
+  clippy, test (8043 run in main nextest + 1 separate i18n test
+  `untranslated_interface_text` = 8044 passed, 9 skipped), i18n-report, language, doctest,
+  assets, layers and wasm (`.craft/logs/wordcraft-gate-main-359939a2d-20261218.log`).
+- **Push.** FF `8559290d5 → 704dc234b` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `origin/main` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261218/wordcraft-main-drift-359939a2d-20261218.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
+2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
+the runbook.

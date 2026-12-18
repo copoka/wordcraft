@@ -29,12 +29,16 @@
 > **2026-12-06 tracked changes update:** Pasting keeps tracked cell merge authors in earlier formatting (#9867).
 > **Printing update:** 2026-12-11 · Native printing looks up paper in the layout for the chosen Print Markup setting (#8443).
 
+> **Shape Format update** · 2026-12-17 · Shape Format stays available for selected groups. The existing restrictions on grouping and ungrouping still apply (#7018).
+
 > **XML validation** · 2026-12-16 · The XML scanner can read internal entity declarations when a part’s root element is named `SYSTEM` or `PUBLIC`. External subsets still limit validation coverage (#10741).
 
 > **Page Setup update:** 2026-11-07 · Page Setup number boxes keep long input inside the field, including accepted margin values after focus leaves (#5650); accepted ranges and readiness estimates are unchanged.
 
 > **ODT table spacing:** 2026-12-11 · Keep with next counts the space above an in-flow table (#8395).
 > **Floating anchor row segments:** 2026-11-07 · A floating anchor after a manual page/column break counts visible content on the far side of the same wrapped row. Marker-only cover anchors retain their previous-page rule. Synthetic picture spacing, placement and history controls; no new native Word measurement. Readiness estimates unchanged.
+
+> **Opening local files** · 2026-12-17 · The browser cannot reopen a local file from its name alone. WordCraft now leaves those names out of Recent (#7338).
 
 > **Browser export update:** 2026-12-11 · File › Export and File › Print send copies through the browser’s save service. The File page reports failed deliveries and warns if an export is already pending (#10291). Save As and saving a range of pages as PDF are separate actions.
 
@@ -56,6 +60,8 @@ Group connectors (gap 10): re-routing preserves displayed rotated and flipped fr
 > **Comment command update:** 2026-10-14 · malformed explicit IDs rejected; synthetic refusal, undo/redo and DOCX save/reopen checks (#1690 finding 3). Readiness estimates unchanged.
 
 Table Sort rejects invalid explicit column selectors instead of silently sorting another column (#5531). This command-boundary correction leaves the ranked gaps and readiness estimates unchanged.
+
+> **Empty Recent list** · 2026-12-16 · File › Home uses the existing Swedish translation for an empty Recent list. Other untranslated interface text remains out of scope (#10815).
 
 > **Selection update:** 2026-12-11 · Drags from the selection bar and Format Painter keep their pointers beyond the page edge (#8434).
 
@@ -278,8 +284,10 @@ Page Setup's margin, paper-size and document-grid number boxes scroll long text 
 | 2026-11-27 | trivial | #4 narrowed: a hidden end-of-cell mark after a cell's closing line break takes no room, with its space after, so such a row no longer grows by that line (a minimum height still applies) and pages flow closer to Word's (#5457) |
 | 2026-11-23 | trivial | Vertical text: a proportional font's ideographic comma or full stop stays in its own square instead of overlapping its neighbours (#6060); no ranked gap changed |
 | 2026-12-11 | trivial | #29 narrowed: a sentence holding an equation, copied from WordCraft and pasted into Word 365, keeps the equation as an equation in place (checked by hand, #1297); MathML on the clipboard is enough, no OMML needed. In LibreOffice 26.8 a Writer paste gives linear text (Writer makes no formula from MathML on the clipboard, whatever program put it there), and Import MathML from Clipboard in a formula gives the equation. Ink equations remain |
+| 2026-12-17 | trivial | The web app skips Recent when recording opened documents and hides names from older preferences (#7338). |
 | 2026-12-11 | trivial | Window placement checks the full frame at the right and bottom monitor edges (#8943). |
 | 2026-12-11 | trivial | Gap 19 narrowed. A kept caption moves with its ODT table when the top margin would push the first row onto the next page (#8395). |
+| 2026-12-17 | trivial | Group and Ungroup are now accessible from Shape Format › Arrange (#7018). |
 | 2026-11-08 | trivial | #4 narrowed: a cell's empty end mark pushed below the floating table it anchors adds no line unless it shows a number or bullet, shading or a border, or its float was raised above text before it in the cell (#5458); readiness estimates unchanged |
 | 2026-10-28 | trivial | headless MCP region initialization matches the CLI, #4728; readiness estimates unchanged |
 | 2026-11-03 | trivial | Single replacement preserves selection-limited and cleared Navigation results (#4891); replacement movement and whole-story counts unchanged |
@@ -475,6 +483,7 @@ Page Setup's margin, paper-size and document-grid number boxes scroll long text 
 | 2026-10-25 | trivial | Recipient CSV delimiter detection reads the first complete record, including quoted line breaks and doubled quotes; separator ties and cell parsing remain unchanged. Original parser and CLI import/save/reopen checks; readiness estimates unchanged. |
 | 2026-10-29 | trivial | Select Similar first-match safety, explicit original-document ranges and reverse-order destructive-edit guidance (#4834); readiness estimates unchanged |
 | 2026-10-19 | minor | Reject complete percentage rows above 100% beyond float roundoff before solving cell boundaries. |
+| 2026-12-16 | trivial | Fixed the English fallback under Senaste on File › Home without changing the catalog pin or gap ranking (#10815). |
 | 2026-10-25 | trivial | egui 0.37 migration: interface catalogs remain pinned by `craft-i18n.rev` (`9205108…`; 27 languages, English fallback); IME surrounding deletions and composition resets are implemented with regressions, but managed CI passed; native IME acceptance and native-speaker catalog review remain open; no gap or readiness change |
 | 2026-10-25 | trivial | Small follow-ups from the field, table and AutoFormat batch (#4232) |
 | 2026-10-25 | trivial | Highlight decisions include fully selected paragraph marks in whole cells and ordinary ranges, including empty paragraphs; partial text columns exclude unselected marks (#4085). |

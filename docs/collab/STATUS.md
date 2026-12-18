@@ -1802,3 +1802,29 @@ the runbook.
 fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
 2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
 the runbook.
+
+### 5.146 `origin/main` `6c23c2598` merged (2026-12-18, 03:4xZ)
+
+- **What moved.** `origin/main` `6c23c2598` (+26 после `e5366ec19`: word-delete commands,
+  layout merge-room, kio-fuse safe save, fonts mono names, word-count dashes, PDF viewer
+  title, validate XML declaration, dropped initial, linked box repair; 27 files
+  +968/−49) merged `--no-ff` into `collab/integration` as `0e14dca6a` (parents
+  `e5366ec19` + `6c23c2598`, no conflicts, `merge-tree` rc=0). `.github` kept at truth
+  tree (0-file diff), `Cargo.lock` unchanged, `craft-live` pin stays `83724dbd` (2
+  occurrences unchanged), `origin/main` is an ancestor.
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on
+  `0e14dca6a` (`RC=0`): fmt, clippy, test (7963 tests run, 7963 passed, 9 skipped — 18 more
+  run than §5.145), i18n-report, language, doctest, assets, layers and wasm
+  (`.craft/logs/wordcraft-gate-main-6c23c2598-20261218.log`).
+- **Push.** FF `e5366ec19 → 0e14dca6a` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `6c23c2598` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261218/wordcraft-main-drift-6c23c2598-20261218.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
+2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
+the runbook.

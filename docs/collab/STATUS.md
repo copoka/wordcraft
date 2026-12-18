@@ -1776,3 +1776,29 @@ the runbook.
 fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
 2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
 the runbook.
+
+### 5.145 `origin/main` `2edbded6c` merged (2026-12-18, 02:5xZ)
+
+- **What moved.** `origin/main` `2edbded6c4ccc97970f5cdf1240f0f29532add0b` (#11220, #11256,
+  #11216, #11195, #11184 and +6 commits after `befffa2bb`: AutoCorrect-on-Enter undo test,
+  RTL ribbon alignment order, Shape Group/Ungroup, Recent browser filenames, translated empty
+  Recent message; 17 files +294/−24) merged `--no-ff` into `collab/integration` as `1e3c90b1a`
+  (parents `e10b0cbd3` + `2edbded6c`, no conflicts, `merge-tree` rc=0). `.github` kept at
+  truth tree (0-file diff), `craft-live` pin stays `83724dbd` (2 occurrences in `Cargo.lock`
+  unchanged), `Cargo.lock` unchanged, `origin/main` is an ancestor.
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on
+  `1e3c90b1a` (`RC=0`): fmt, clippy, test (7945 tests run, 7945 passed, 9 skipped — 6 more
+  run than §5.144), i18n-report, language, doctest, assets, layers and wasm
+  (`.craft/logs/wordcraft-gate-main-2edbded6c-20261218.log`).
+- **Push.** FF `e10b0cbd3 → 1e3c90b1a` (merge) plus this docs commit to `copoka/wordcraft`
+  `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head
+  against `2edbded6c` clean (`rc=0`). Truth-only slice.
+- **Artifact.** `.craft/artifacts/20261218/wordcraft-main-drift-2edbded6c-20261218.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
+2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
+the runbook.

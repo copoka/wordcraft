@@ -2094,3 +2094,14 @@ host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbo
 **Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
 fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head. (3) Cabinet
 host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbook.
+
+### 5.157 `origin/main` `131e7c9af` merged; craft-agents synced to canon `d3336b6` (2026-12-21, 19:4xZ)
+
+- **What moved.** `origin/main` `131e7c9af` (+2 после `8edd3f0ab`: `9e3f66653` «Legacy footers keep their text beside their own floating objects (#6805)» и `131e7c9af` Part 2 `legacy_footer_reach_of`; 7 файлов +241/−6) merged `--no-ff` into `collab/integration` as `5eda284e9` (parents `8a543ff31` + `131e7c9af`, `merge-tree` rc=0). `.github` kept at truth tree (0-file diff к `8a543ff31`), `Cargo.lock` unchanged, `craft-live` pin stays `83724dbd` (2 occurrences), `origin/main` is an ancestor.
+- **craft-agents.** `AGENTS.md` block synced to `standards/app-agents.md` at `storytold/craft-contrib` `d3336b610e279ba2caabd5b81fc78d7cfad5609a` (RFC-0090: rule 18 covers connected agent entry points, wording cleanups); marker `source=d3336b610e279ba2caabd5b81fc78d7cfad5609a` `sha256=4ba08a7ca5b8b5deb6a1cab5f8ea9b2c6d1ff62da722e494b973009b1cc0f001`, body byte-equal to canon, project `## This repository` untouched. `scripts/craft-rules.sh check wordcraft` still reads `origin/main:AGENTS.md` and reports `agents=stale(src 5b1a2b19, канон новее: d3336b6)` until `origin/main` carries the sync.
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`, `CARGO_BUILD_JOBS=4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on `5eda284e9` (`RC=0`): fmt, clippy, test (8252 run in main nextest + 1 separate i18n test `untranslated_interface_text` = 8253 passed, 9 skipped), i18n-report, language, doctest, assets, layers and wasm (`.craft/logs/wordcraft-gate-main-131e7c9af-20261221.log`).
+- **Push.** FF `8a543ff31 → 5eda284e9` (merge) plus docs commit (`AGENTS.md` sync + this §5.157) to `copoka/wordcraft` `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head against `origin/main` `131e7c9af` clean (`rc=0`).
+- **Artifact.** `.craft/artifacts/20261221/wordcraft-main-drift-131e7c9af-20261221.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate → fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head. (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbook.

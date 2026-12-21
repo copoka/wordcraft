@@ -2105,3 +2105,13 @@ host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbo
 - **Artifact.** `.craft/artifacts/20261221/wordcraft-main-drift-131e7c9af-20261221.md`.
 
 **Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate → fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head. (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbook.
+
+### 5.158 `origin/main` `e18fa4bcd` merged (2026-12-21, 23:3xZ)
+
+- **What moved.** `origin/main` `e18fa4bcd` (+9 после `131e7c9af`: `#4652` link scheme parsing + Ctrl-click followable links (`d5eefe202`, `e75a66f6a`, `8a94220cd`, `9c48b6dfb`, `7c6debbc0`), `a82db0979` Move craft-libs to `c09cc994ba` (KeyTips off, F6, maximized window, RTL tables, ODF text-box shapes), `e18fa4bcd` Canvas measuring run (#7674); 21 файл +592/−232 против truth) merged `--no-ff` into `collab/integration` as `46090e2b1` (parents `54754f156` + `e18fa4bcd`, `merge-tree` rc=0, конфликтов нет). `.github` kept at truth tree (0-file diff к `54754f156`), `Cargo.lock` — результат merge (+248/−134, storytold/craft-libs → `c09cc994ba`), `craft-live`/`craft-live-relay` pin stays `copoka/craft-libs@83724dbd` (2 occurrences), `origin/main` is an ancestor.
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`, `CARGO_BUILD_JOBS=4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci` 9/9 on `46090e2b1` (`RC=0`): fmt, clippy, test (8257 run / 8257 passed, 9 skipped in main nextest + 1 separate i18n test `untranslated_interface_text` = 8258 passed; language `the_default_build_embeds_only_english` 1 passed), i18n-report, language, doctest, assets, layers and wasm (`.craft/logs/wordcraft-gate-main-e18fa4bcd-20261221.log`).
+- **Push.** FF `54754f156 → 46090e2b1` (merge) plus this docs commit to `copoka/wordcraft` `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`) stay open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` of each head against `origin/main` `e18fa4bcd` clean (`rc=0`).
+- **Artifact.** `.craft/artifacts/20261221/wordcraft-main-drift-e18fa4bcd-20261221.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate → fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head. (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbook.

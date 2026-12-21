@@ -2013,3 +2013,30 @@ the runbook.
 fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head (by
 2026-12-19). (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per
 the runbook.
+
+### 5.154 `origin/main` `666f8b01b` merged (2026-12-21, 01:0xZ)
+
+- **What moved.** `origin/main` `666f8b01b` (+163 после `f89693b61`: merge #11641 и др.;
+  119 файлов +10365/−739 против truth `b72bb2278`) merged `--no-ff` into
+  `collab/integration` as `b0a556372` (parents `b72bb2278` + `666f8b01b`). Два
+  конфликта modify/delete (`.github/workflows/nightly-build.yml`, `nightly.yml`)
+  разрешены деревом truth (удалённые не возвращены); `.github` целиком приведён к
+  дереву truth (0-file diff к `b72bb2278`, включая `nightly-signing-policy.json` и
+  `release.yml`), `Cargo.lock` — только результат merge (+3 строки), пин
+  `craft-live` остаётся `83724dbd` (2 вхождения), `origin/main` — предок.
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci`
+  9/9 on `b0a556372` (`RC=0`): fmt, clippy, test (8226 run in main nextest + 1
+  separate i18n test `untranslated_interface_text` = 8227 passed, 9 skipped),
+  i18n-report, language, doctest, assets, layers and wasm
+  (`.craft/logs/wordcraft-gate-main-666f8b01b-20261221.log`).
+- **Push.** FF `b72bb2278 → b0a556372` (merge) plus this docs commit to
+  `copoka/wordcraft` `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`)
+  stay open/mergeable (`mergeable=true`, `unstable`), heads untouched;
+  `merge-tree` of each head against `origin/main` `666f8b01b` clean (`rc=0`).
+- **Artifact.** `.craft/artifacts/20261221/wordcraft-main-drift-666f8b01b-20261221.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head. (3) Cabinet
+host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbook.

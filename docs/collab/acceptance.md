@@ -1,10 +1,10 @@
-# TASK §1–8 acceptance audit — 2026-12-17
+# TASK §1–8 acceptance audit — 2026-12-21
 
 Every work section of `TASK.md` (§1–8) is traced to code and tests on the truth branch
-`collab/integration`, head `6d10fe8c4` (increment 25 over main-merge `932de22cd`,
-`origin/main` `0d2bc6992`; the source tree is the one gated at `932de22cd`). Line numbers are the
-ones at that head. The numbers below come from a fresh run at that head on the build host `agents`
-(`umask 022`, `CARGO_INCREMENTAL=0`, `-j 4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR` set):
+`collab/integration`, head `3c1db7e26` (increment 26: main-merge `9f2df7ecc` over
+`origin/main` `8edd3f0ab`; the source tree is the one gated at `9f2df7ecc`). Line numbers are
+the ones at that head. The numbers below come from a fresh run at that head on the build host
+`agents` (`umask 022`, `CARGO_INCREMENTAL=0`, `-j 4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR` set):
 
 - `cargo fmt --all --check` — clean.
 - `cargo test -p wordcraft-collab-adapter` — 121 unit passed, 32 conformance passed, 0 failed;
@@ -12,18 +12,18 @@ ones at that head. The numbers below come from a fresh run at that head on the b
 - `CRAFT_ACCEPTANCE=1 … --test acceptance` — 1 passed: `peers=4 owner=1 editor=2 viewer=1`,
   `viewer_refusals=2`, `caret_peers=4`, `history_ops=40 undo_steps=25`,
   `reconnect_replayed=2`, `comments=2 revisions=1`, `room_ops=75`, `commit_version=3`,
-  `commit_bytes=11191`; LibreOffice read the commit in `soffice_txt_ms=2186` and
-  `soffice_pdf_ms=1690` (`pdf_pages=1`).
+  `commit_bytes=11191`; LibreOffice read the commit in `soffice_txt_ms=2399` and
+  `soffice_pdf_ms=1760` (`pdf_pages=1`).
 - `CRAFT_BIG_DOC=1 … --test big_doc` — 1 passed: `paragraphs=3200`, `pages=219`,
   `snapshot_bytes=852559` (7 chunks), `sync_calls=26`, `history_ops=120 undo_steps=80`,
-  `reconnect_ms=0.129`, `max_edit_bytes=678` under `frame_limit=1048576`,
-  `peak_rss_mib=133.7`.
+  `reconnect_ms=0.052`, `max_edit_bytes=678` under `frame_limit=1048576`,
+  `peak_rss_mib=135.8`.
 - `cargo test -p wordcraft-collab-server -p wordcraft-collab-client -p wordcraft-collab-wire
   -p wordcraft-collab-cabinet` — 32 server (1 unit TLS, 7 `tests/it`, 24 `tests/cabinet`),
   3 client journal, 2 wire PEM, 0 cabinet unit; all passed.
 - `cargo test -p wordcraft-ui-egui collab::` — 17 window cases passed.
 - Full gate `cargo xtask ci` 9/9 on host `agents` (fmt, clippy, test, i18n-report, language,
-  doctest, assets, layers, wasm), log `.craft/artifacts/20261217/wordcraft-gate-inc26-acceptance.log`.
+  doctest, assets, layers, wasm), log `.craft/artifacts/20261221/wordcraft-gate-inc27-acceptance.log`.
 
 This file is docs-only and changes no code.
 

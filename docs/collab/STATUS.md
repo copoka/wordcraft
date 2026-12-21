@@ -2040,3 +2040,30 @@ the runbook.
 **Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
 fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head. (3) Cabinet
 host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbook.
+
+### 5.155 `origin/main` `8edd3f0ab` merged (2026-12-21, 03:0xZ)
+
+- **What moved.** `origin/main` `8edd3f0ab` (+14 после `666f8b01b`: таблицы — неявные
+  колонки и отказ роста на лимите (#11651/#11643), ширины при span за сеткой,
+  drop cap «#4144», Find/Replace validation (#3271), REL-DANGLING `%20` (#10731),
+  headless AutoCorrect defaults (#969); 19 файлов +707/−113) merged `--no-ff` into
+  `collab/integration` as `9f2df7ecc` (parents `c30474520` + `8edd3f0ab`, no
+  conflicts, `merge-tree` rc=0). `.github` kept at truth tree (0-file diff к
+  `0d8227ef8c`), `Cargo.lock` unchanged, `craft-live` pin stays `83724dbd`
+  (2 occurrences unchanged), `origin/main` is an ancestor.
+- **Gate** (host `agents`, direct ssh, `umask 022`, `CARGO_INCREMENTAL=0`,
+  `CARGO_BUILD_JOBS=4`, `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`). Full `cargo xtask ci`
+  9/9 on `9f2df7ecc` (`RC=0`): fmt, clippy, test (8248 run in main nextest + 1
+  separate i18n test `untranslated_interface_text` = 8249 passed, 9 skipped),
+  i18n-report, language, doctest, assets, layers and wasm
+  (`.craft/logs/wordcraft-gate-main-8edd3f0ab-20261221.log`).
+- **Push.** FF `c30474520 → 9f2df7ecc` (merge) plus this docs commit to
+  `copoka/wordcraft` `collab/integration`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`)
+  stay open/mergeable (`mergeable=true`, `unstable`), heads untouched;
+  `merge-tree` of each head against `origin/main` `8edd3f0ab` clean (`rc=0`).
+- **Artifact.** `.craft/artifacts/20261221/wordcraft-main-drift-8edd3f0ab-20261221.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head. (3) Cabinet
+host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbook.

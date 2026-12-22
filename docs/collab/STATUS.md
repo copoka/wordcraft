@@ -2135,3 +2135,33 @@ host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbo
 - **Artifact.** `.craft/artifacts/20261222/wordcraft-main-drift-485b2c255c-20261222.md`.
 
 **Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate → fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head. (3) Cabinet host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbook.
+
+### 5.161 Increment 28: TASK §1–8 acceptance audit refreshed at `e2a66073de` (2026-12-22, 11:0xZ)
+
+- **What changed.** `docs/collab/acceptance.md` re-audits TASK §1–8 at truth head `e2a66073de`
+  (docs §5.160 over main-merge `31455fe264`, `origin/main` `485b2c255c`; previous audit
+  2026-12-21 at `3c1db7e26`). Every file:line reference rechecked against the post-drift tree
+  (collab crates byte-unchanged since `3c1db7e26`); §7 remains on truth
+  (`crates/collab-server`/`collab-wire`/`collab-client`/`collab-cabinet`), §1–§6 cite the
+  cabinet-link, lease, commit, chunked and by-reference tests; harness numbers refreshed.
+- **Evidence** (host `agents`, `umask 022`, `CARGO_INCREMENTAL=0`, `CARGO_BUILD_JOBS=4`,
+  `CRAFT_I18N_DIR`/`CRAFT_FONTS_DIR`): collab adapter 121 unit + 32 conformance;
+  `CRAFT_ACCEPTANCE=1` 1 passed (`peers=4 owner=1 editor=2 viewer=1`, `viewer_refusals=2`,
+  `caret_peers=4`, `history_ops=40 undo_steps=25`, `reconnect_replayed=2`, `comments=2
+  revisions=1`, `room_ops=75`, `commit_version=3`, `commit_bytes=11220`, LibreOffice reads
+  commit: `soffice_txt_ms=1325`, `soffice_pdf_ms=1226`, `pdf_pages=1`); `CRAFT_BIG_DOC=1` 1
+  passed (`paragraphs=3200`, `pages=219`, `snapshot_bytes=852559`, `sync_calls=26`,
+  `history_ops=120 undo_steps=80`, `reconnect_ms=0.010`, `max_edit_bytes=678`,
+  `peak_rss_mib=134.9`); server 32 (1 TLS unit, 7 `tests/it`, 24 `tests/cabinet`), client 3,
+  wire 2, cabinet 0 unit, window `collab::` 17; full `cargo xtask ci` 9/9 on `e2a66073de`
+  (`RC=0`, 8293 nextest + 1 i18n = 8294 passed / 9 skipped) —
+  `.craft/artifacts/20261222/wordcraft-gate-inc28-acceptance.log`.
+- **Push.** Docs commit on `collab/integration` to `copoka/wordcraft`.
+- **PRs.** `#10743` (`7c404eb89`), `#7747` (`781d6e47b`), `#10081` (`942887369`)
+  open/mergeable (`mergeable=true`, `unstable`), heads untouched; `merge-tree` clean against
+  `origin/main` `485b2c255c` (`rc=0`).
+- **Artifact.** `.craft/artifacts/20261222/wordcraft-inc28-acceptance-20261222.md`.
+
+**Next.** (1) Keep the three PRs mergeable; new `origin/main` drift keeps merge → host gate →
+fork push. (2) Re-pin `craft-live` only when a `#8139`/`#8201` merge moves the head. (3) Cabinet
+host side: serve the staging endpoint and set `COLLAB_CABINET_URL` per the runbook.
